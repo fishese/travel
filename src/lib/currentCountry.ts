@@ -2,13 +2,8 @@ import { useCallback, useSyncExternalStore } from 'react'
 import { useSetting } from './useSetting'
 import { getCountry } from './countries'
 import type { GeoLocation } from './location'
+import { useActiveTrip } from './trips'
 
-// Manual "peek at another country" override — deliberately NOT persisted
-// to localStorage. Refreshing the page or reopening the app always falls
-// back to whatever the weather location resolves to; the override only
-// lives in memory for the current session, like a scratch note rather
-// than a setting. Shared across every component via useSyncExternalStore,
-// same reasoning as useSetting — just without the storage backing.
 type Listener = () => void
 const listeners = new Set<Listener>()
 let overrideIso2: string | null = null
@@ -24,36 +19,58 @@ function getSnapshot() {
   return overrideIso2
 }
 
+export type CountrySource = 'override' | 'trip' | 'weather' | 'none'
+
 export interface CurrentCountry {
   iso2: string
-  /** Manually pick a country for this session only. */
+  source: CountrySource
   setIso2: (iso2: string) => void
-  /** True when the current value came from a manual pick rather than the
-   * weather location. */
   isOverridden: boolean
-  /** Country the weather location resolves to, if any — available even
-   * while overridden, so UI can offer "back to weather location". */
+  tripIso2: string
   locationIso2: string
-  /** Clears the manual override, reverting to the weather location. */
   useWeatherLocation: () => void
+  clearOverride: () => void
 }
 
 export function useCurrentCountry(): CurrentCountry {
   const [location] = useSetting<GeoLocation | null>('travel_weather_location', null)
+  const { activeTrip } = useActiveTrip()
   const override = useSyncExternalStore(subscribe, getSnapshot)
 
+  const tripIso2 = activeTrip?.countryIso2 && getCountry(activeTrip.countryIso2) ? activeTrip.countryIso2 : ''
   const locationIso2 = location?.countryCode && getCountry(location.countryCode) ? location.countryCode : ''
-  const iso2 = override !== null ? override : locationIso2
+
+  let iso2 = ''
+  let source: CountrySource = 'none'
+  if (override !== null) {
+    iso2 = override
+    source = 'override'
+  } else if (tripIso2) {
+    iso2 = tripIso2
+    source = 'trip'
+  } else if (locationIso2) {
+    iso2 = locationIso2
+    source = 'weather'
+  }
 
   const setIso2 = useCallback((next: string) => {
     overrideIso2 = next
     notify()
   }, [])
 
-  const useWeatherLocation = useCallback(() => {
+  const clearOverride = useCallback(() => {
     overrideIso2 = null
     notify()
   }, [])
 
-  return { iso2, setIso2, isOverridden: override !== null, locationIso2, useWeatherLocation }
+  return {
+    iso2,
+    source,
+    setIso2,
+    isOverridden: override !== null,
+    tripIso2,
+    locationIso2,
+    useWeatherLocation: clearOverride,
+    clearOverride,
+  }
 }

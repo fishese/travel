@@ -2,14 +2,14 @@ import { listCountries } from '../lib/countries'
 import { useCurrentCountry } from '../lib/currentCountry'
 
 export function CountrySelector() {
-  const { iso2, setIso2, isOverridden, locationIso2, useWeatherLocation } = useCurrentCountry()
+  const { iso2, source, setIso2, isOverridden, tripIso2, locationIso2, clearOverride } = useCurrentCountry()
   const countries = listCountries()
 
   return (
     <div className="mb-2">
       <label className="block">
         <span className="block text-xs text-[var(--color-muted)] mb-1">
-          Where are you? (unlocks real tip/tax defaults + cheatsheet)
+          Where are you? (unlocks tip/tax defaults + cheatsheet)
         </span>
         <select
           value={iso2}
@@ -27,19 +27,21 @@ export function CountrySelector() {
 
       <div className="flex items-center justify-between mt-1 gap-2">
         <p className="text-xs text-[var(--color-muted)]">
-          {isOverridden
-            ? 'Picked for this session — resets to your weather location on reload.'
-            : locationIso2
-              ? 'Following your weather location.'
-              : 'Set a weather location above, or pick a country manually.'}
+          {source === 'override'
+            ? 'Picked for this session — resets on reload.'
+            : source === 'trip'
+              ? 'Linked from your active trip.'
+              : source === 'weather'
+                ? 'Following your weather location.'
+                : 'Set a weather location, assign a trip country, or pick manually.'}
         </p>
-        {isOverridden && locationIso2 && (
+        {isOverridden && (tripIso2 || locationIso2) && (
           <button
             type="button"
-            onClick={useWeatherLocation}
+            onClick={clearOverride}
             className="text-xs text-[var(--color-pine)] underline shrink-0"
           >
-            Use weather location
+            Reset to {tripIso2 ? 'trip' : 'weather'}
           </button>
         )}
       </div>

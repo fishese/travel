@@ -46,10 +46,64 @@ SYD MEL BNE PER ADL CBR AKL WLG CHC NAN PPT GUM SPN
 SOQ HKT MDC LBJ AMQ BKI TWU PPS USU TAG DGT MLE ROR TKK YAP HRG RMF SSH
 CNS KBV USM CZM BON GPS SCY RTB BZE LOP UPG WNI BPN KNG TRK KOE ARD MOF
 NDA TTE PQC CXR CMB HIR VLI SEZ ZNZ MRU PNI KSA UIO GYE ENI
+KEF ZQN CNX CUZ BGO TOS BOB NCE FLR PSA MDE LPQ KTM LIR PVR SJD REK OUL
+RVN DBV SPU JTR JMK RAK CPT JNB NBO ADD GOX SAI
 TYO NYC LON PAR OSA SEL CHI WAS BJS SHA MIL ROM SAO YTO
 `.split(/\s+/).filter(Boolean)
 
 export const AIRPORTS = new Set(AIRPORT_LIST)
+
+/** Common 3-letter uppercase tokens that appear near From/To/Dep/Arr labels
+ * but are not airport codes. */
+const NON_AIRPORT_CODES = new Set([
+  'THE', 'AND', 'FOR', 'ALL', 'AIR', 'FLT', 'DEP', 'ARR', 'PNR', 'REF', 'ETA',
+  'STD', 'STA', 'UTC', 'GMT', 'PDT', 'PST', 'EST', 'EDT', 'CET', 'JST', 'CST',
+  'MST', 'BST', 'USD', 'HKD', 'JPY', 'EUR', 'GBP', 'AUD', 'CAD', 'SGD', 'THB',
+  'TWD', 'KRW', 'CNY', 'MYR', 'IDR', 'PHP', 'VND', 'MON', 'TUE', 'WED', 'THU',
+  'FRI', 'SAT', 'SUN', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG',
+  'SEP', 'OCT', 'NOV', 'DEC', 'YES', 'NOT', 'NON', 'ONE', 'TWO', 'TAX', 'FEE',
+  'BAG', 'MAX', 'MIN', 'VIP', 'INT', 'DOM', 'REQ', 'NEW', 'OLD', 'DAY', 'HRS',
+  'SEC', 'VIA', 'OUT', 'OFF', 'NOW', 'END', 'GET', 'SET', 'PUT', 'RUN', 'USE',
+])
+
+export const AIRLINE_NAMES: [string, string][] = [
+  ['cathay pacific', 'CX'],
+  ['singapore airlines', 'SQ'],
+  ['japan airlines', 'JL'],
+  ['all nippon airways', 'NH'],
+  ['united airlines', 'UA'],
+  ['american airlines', 'AA'],
+  ['delta air lines', 'DL'],
+  ['delta airlines', 'DL'],
+  ['british airways', 'BA'],
+  ['lufthansa', 'LH'],
+  ['air france', 'AF'],
+  ['emirati', 'EK'],
+  ['emirates', 'EK'],
+  ['qatar airways', 'QR'],
+  ['qantas', 'QF'],
+  ['eva air', 'BR'],
+  ['china airlines', 'CI'],
+  ['korean air', 'KE'],
+  ['asiana airlines', 'OZ'],
+  ['thai airways', 'TG'],
+  ['airasia', 'AK'],
+  ['scoot', 'TR'],
+  ['hk express', 'UO'],
+  ['peach aviation', 'MM'],
+  ['jetstar', 'JQ'],
+  ['garuda indonesia', 'GA'],
+  ['klm', 'KL'],
+  ['ana', 'NH'],
+  ['jal', 'JL'],
+]
+
+export function isPlausibleAirportCode(code: string): boolean {
+  const upper = code.toUpperCase()
+  if (AIRPORTS.has(upper)) return true
+  if (!/^[A-Z]{3}$/.test(upper)) return false
+  return !NON_AIRPORT_CODES.has(upper)
+}
 
 /** Longer names first so 成田空港 wins over 成田 and 新千歳 wins over 千歳. */
 export const AIRPORT_NAMES: [string, string][] = [
@@ -475,10 +529,10 @@ export function findNamedAirports(text: string): CodeHit[] {
 export function findAirportCodes(text: string): CodeHit[] {
   const hits: CodeHit[] = []
   for (const match of text.matchAll(/\(([A-Z]{3})\)/g)) {
-    if (AIRPORTS.has(match[1])) hits.push({ code: match[1], index: match.index, fromName: false })
+    if (isPlausibleAirportCode(match[1])) hits.push({ code: match[1], index: match.index, fromName: false })
   }
   for (const match of text.matchAll(/\b([A-Z]{3})\b[^\n]{0,24}(?:→|->|⇒|—|–)\s*([A-Z]{3})\b/g)) {
-    if (AIRPORTS.has(match[1]) && AIRPORTS.has(match[2])) {
+    if (isPlausibleAirportCode(match[1]) && isPlausibleAirportCode(match[2])) {
       hits.push({ code: match[1], index: match.index, fromName: false })
       hits.push({ code: match[2], index: match.index + match[0].lastIndexOf(match[2]), fromName: false })
     }
@@ -486,9 +540,25 @@ export function findAirportCodes(text: string): CodeHit[] {
   for (const match of text.matchAll(/\b([A-Z]{3})\s*(?:→|->|⇒|—|–|-|\/|to)\s*([A-Z]{3})\b/gi)) {
     const a = match[1].toUpperCase()
     const b = match[2].toUpperCase()
-    if (AIRPORTS.has(a) && AIRPORTS.has(b)) {
+    const exactUpper = match[1] === a && match[2] === b
+    if ((AIRPORTS.has(a) && AIRPORTS.has(b)) || (exactUpper && isPlausibleAirportCode(a) && isPlausibleAirportCode(b))) {
       hits.push({ code: a, index: match.index, fromName: false })
       hits.push({ code: b, index: match.index + match[0].length - b.length, fromName: false })
+    }
+  }
+  // Labeled multi-line layouts such as "From: HKG" / "To: KEF" or "Departure: HKG 09:15" / "Arrival: NRT 14:30"
+  const labeledOrigin = /(?:^|\n|[ \t])(?:from|origin|depart(?:s|ure|ing)?|dep|出発)\s*[:：]\s*([A-Z]{3})\b/gi
+  const labeledDest = /(?:^|\n|[ \t])(?:to|destination|arriv(?:es|al|ing)?|arr|到着)\s*[:：]\s*([A-Z]{3})\b/gi
+  for (const match of text.matchAll(labeledOrigin)) {
+    const raw = match[1]
+    if (raw === raw.toUpperCase() && isPlausibleAirportCode(raw)) {
+      hits.push({ code: raw, index: match.index + match[0].lastIndexOf(raw), fromName: false })
+    }
+  }
+  for (const match of text.matchAll(labeledDest)) {
+    const raw = match[1]
+    if (raw === raw.toUpperCase() && isPlausibleAirportCode(raw)) {
+      hits.push({ code: raw, index: match.index + match[0].lastIndexOf(raw), fromName: false })
     }
   }
   hits.push(...findNamedAirports(text))

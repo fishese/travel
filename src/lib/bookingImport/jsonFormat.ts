@@ -67,9 +67,12 @@ function readFlight(value: unknown, index: number): DraftFlight | { error: strin
   const arrivalTime = optionalTime(value.arrivalTime, `Flight ${index + 1} arrivalTime`)
   const arrivalDate = optionalDate(value.arrivalDate, `Flight ${index + 1} arrivalDate`)
   const confirmation = optionalString(value.confirmation, `Flight ${index + 1} confirmation`)
+  const terminal = optionalString(value.terminal, `Flight ${index + 1} terminal`)
+  const gate = optionalString(value.gate, `Flight ${index + 1} gate`)
+  const seat = optionalString(value.seat, `Flight ${index + 1} seat`)
   const notes = optionalString(value.notes, `Flight ${index + 1} notes`)
   const passengers = stringList(value.passengers, `Flight ${index + 1} passengers`)
-  const fields = [origin, destination, departureTime, arrivalTime, arrivalDate, confirmation, notes, passengers]
+  const fields = [origin, destination, departureTime, arrivalTime, arrivalDate, confirmation, terminal, gate, seat, notes, passengers]
   const problem = fields.find(isError)
   if (problem) return problem
   const warnings: string[] = []
@@ -85,6 +88,11 @@ function readFlight(value: unknown, index: number): DraftFlight | { error: strin
     departureTime: departureTime as string,
     arrivalTime: arrivalTime as string,
     arrivalDate: arrivalDate as string,
+    confirmation: (typeof confirmation === 'string' && confirmation) || undefined,
+    terminal: (typeof terminal === 'string' && terminal) || undefined,
+    gate: (typeof gate === 'string' && gate) || undefined,
+    seat: (typeof seat === 'string' && seat) || undefined,
+    passengers: Array.isArray(passengers) && passengers.length > 0 ? passengers : undefined,
     notes: notesFrom(
       typeof confirmation === 'string' && confirmation && `Confirmation: ${confirmation}`,
       Array.isArray(passengers) && passengers.length > 0 && `Passengers: ${passengers.join(', ')}`,
@@ -119,6 +127,9 @@ function readHotel(value: unknown, index: number): DraftHotel | { error: string 
     phone: phone as string,
     checkIn: checkIn as string,
     checkOut: checkOut as string,
+    confirmation: (typeof confirmation === 'string' && confirmation) || undefined,
+    guests: (typeof guests === 'string' && guests) || undefined,
+    price: (typeof price === 'string' && price) || undefined,
     notes: notesFrom(
       typeof confirmation === 'string' && confirmation && `Confirmation: ${confirmation}`,
       typeof guests === 'string' && guests && `Guests: ${guests}`,
@@ -163,6 +174,7 @@ function readBooking(value: unknown, index: number): DraftBooking | { error: str
     label,
     date,
     time: time as string,
+    confirmation: (typeof confirmation === 'string' && confirmation) || undefined,
     ...journey as Record<keyof typeof journey, string>,
     notes: notesFrom(
       typeof confirmation === 'string' && confirmation && `Confirmation: ${confirmation}`,

@@ -3,6 +3,7 @@ import { useSavedFlights } from '../lib/flights'
 import { useSavedHotels } from '../lib/hotels'
 import { CATEGORY_EMOJI, useSavedBookings } from '../lib/bookings'
 import { useActiveTrip, tripMatches, tripDateLabel } from '../lib/trips'
+import { useActiveTab } from '../lib/tabs'
 import { formatFriendlyDate, localDateStr } from '../lib/dateUtils'
 
 function minutesUntil(date: string, time?: string): number | null {
@@ -28,6 +29,7 @@ export function TravelDayDashboard() {
   const [hotels] = useSavedHotels()
   const [bookings] = useSavedBookings()
   const { activeTrip, activeTripId } = useActiveTrip()
+  const [, setActiveTab] = useActiveTab()
   const today = localDateStr()
   const [showBackToTop, setShowBackToTop] = useState(false)
 
@@ -76,13 +78,35 @@ export function TravelDayDashboard() {
       </div>
 
       {todayFlights.length + todayBookings.length + todayCheckIns.length + todayCheckOuts.length === 0 ? (
-        <p className="text-sm text-[var(--color-muted)] mt-2">No timed items saved for today. Check the Planner for the full trip.</p>
+        <button
+          type="button"
+          onClick={() => setActiveTab('planner')}
+          className="text-left text-sm text-[var(--color-muted)] mt-2 hover:text-[var(--color-pine)]"
+        >
+          No timed items saved for today. Tap to open Planner →
+        </button>
       ) : (
         <div className="mt-2 space-y-1">
-          {todayFlights.map((flight) => <p key={flight.id} className="text-sm"><span aria-hidden>✈️</span> <span className="tabular">{flight.departureTime || '—'}</span> {flight.flightIata} · {flight.origin || '?'} → {flight.destination || '?'}</p>)}
-          {todayCheckIns.map((hotel) => <p key={`in-${hotel.id}`} className="text-sm"><span aria-hidden>🏨</span> Check in · {hotel.name}</p>)}
-          {todayCheckOuts.map((hotel) => <p key={`out-${hotel.id}`} className="text-sm"><span aria-hidden>🏨</span> Check out · {hotel.name}</p>)}
-          {todayBookings.map((booking) => <p key={booking.id} className="text-sm"><span aria-hidden>{CATEGORY_EMOJI[booking.category]}</span> <span className="tabular">{booking.time || '—'}</span> {booking.label}</p>)}
+          {todayFlights.map((flight) => (
+            <button key={flight.id} type="button" onClick={() => setActiveTab('planner')} className="block w-full text-left text-sm hover:text-[var(--color-pine)]">
+              <span aria-hidden>✈️</span> <span className="tabular">{flight.departureTime || '—'}</span> {flight.flightIata} · {flight.origin || '?'} → {flight.destination || '?'}
+            </button>
+          ))}
+          {todayCheckIns.map((hotel) => (
+            <button key={`in-${hotel.id}`} type="button" onClick={() => setActiveTab('planner')} className="block w-full text-left text-sm hover:text-[var(--color-pine)]">
+              <span aria-hidden>🏨</span> Check in · {hotel.name}
+            </button>
+          ))}
+          {todayCheckOuts.map((hotel) => (
+            <button key={`out-${hotel.id}`} type="button" onClick={() => setActiveTab('planner')} className="block w-full text-left text-sm hover:text-[var(--color-pine)]">
+              <span aria-hidden>🏨</span> Check out · {hotel.name}
+            </button>
+          ))}
+          {todayBookings.map((booking) => (
+            <button key={booking.id} type="button" onClick={() => setActiveTab('planner')} className="block w-full text-left text-sm hover:text-[var(--color-pine)]">
+              <span aria-hidden>{CATEGORY_EMOJI[booking.category]}</span> <span className="tabular">{booking.time || '—'}</span> {booking.label}
+            </button>
+          ))}
         </div>
       )}
 

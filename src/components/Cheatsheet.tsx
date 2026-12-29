@@ -1,13 +1,24 @@
 import { getAirportsForCountry, getCountry } from '../lib/countries'
 import { useCurrentCountry } from '../lib/currentCountry'
 import { Collapsible } from './Collapsible'
+import { CountrySelector } from './CountrySelector'
 
 export function Cheatsheet() {
   const { iso2 } = useCurrentCountry()
   const country = getCountry(iso2)
   const airports = country ? getAirportsForCountry(country.iso2) : []
 
-  if (!country) return null
+  if (!country) {
+    return (
+      <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4 mt-2 space-y-2">
+        <h2 className="text-sm font-semibold">Destination cheatsheet</h2>
+        <p className="text-xs text-[var(--color-muted)]">
+          Pick a destination below (or assign a country to your active trip) to see emergency numbers, embassy contacts, power plugs, airport transfers, and arrival forms offline.
+        </p>
+        <CountrySelector />
+      </section>
+    )
+  }
 
   return (
     <Collapsible id="cheatsheet" title={`Cheatsheet — ${country.name_en}`} defaultOpen>

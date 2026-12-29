@@ -15,6 +15,8 @@ import { useActiveTrip, tripMatches, tripIdForNewRecord } from '../lib/trips'
 import { TripAssignment } from './TripAssignment'
 import { hotelDateDefaults } from '../lib/bookingImport/dateDefaults'
 import { hotelReady } from '../lib/bookingImport/storage'
+import { CopyPill } from './CopyPill'
+import { InlineAttachButton } from './InlineAttachButton'
 
 interface Props {
   onMoveUp?: () => void
@@ -30,6 +32,9 @@ export function HotelsSection({ onMoveUp, onMoveDown }: Props) {
   const [phone, setPhone] = useState('')
   const [checkIn, setCheckIn] = useState('')
   const [checkOut, setCheckOut] = useState('')
+  const [checkInTime, setCheckInTime] = useState('')
+  const [checkOutTime, setCheckOutTime] = useState('')
+  const [confirmation, setConfirmation] = useState('')
   const [notes, setNotes] = useState('')
   const [osmPlaceId, setOsmPlaceId] = useState<string | undefined>(undefined)
   const [lat, setLat] = useState<number | undefined>(undefined)
@@ -81,6 +86,9 @@ export function HotelsSection({ onMoveUp, onMoveDown }: Props) {
     setPhone(hotel.phone)
     setCheckIn(hotel.checkIn)
     setCheckOut(hotel.checkOut)
+    setCheckInTime(hotel.checkInTime ?? '')
+    setCheckOutTime(hotel.checkOutTime ?? '')
+    setConfirmation(hotel.confirmation ?? '')
     setNotes(hotel.notes)
     if (!editingId) setPastedText(parsed.rawText)
     const extra = parsed.hotels.length > 1 ? 'This text has more than one hotel. This form keeps the first. Use Import booking for all of them.' : ''
@@ -91,8 +99,32 @@ export function HotelsSection({ onMoveUp, onMoveDown }: Props) {
     if (!hotelReady({ name, checkIn, checkOut })) return
     setHotels((prev) =>
       editingId
-        ? prev.map((h) => (h.id === editingId ? applyHotelEdit(h, { name, city, address, phone, checkIn, checkOut, notes, lat, lon, osmPlaceId }) : h))
-        : [...prev, newHotel({ tripId: tripIdForNewRecord(activeTripId), name, city, address, phone, checkIn, checkOut, notes, lat, lon, osmPlaceId, source: pastedText ? 'pasted' : 'manual', rawText: pastedText })],
+        ? prev.map((h) =>
+            h.id === editingId
+              ? applyHotelEdit(h, { name, city, address, phone, checkIn, checkOut, checkInTime, checkOutTime, confirmation, notes, lat, lon, osmPlaceId })
+              : h,
+          )
+        : [
+            ...prev,
+            newHotel({
+              tripId: tripIdForNewRecord(activeTripId),
+              name,
+              city,
+              address,
+              phone,
+              checkIn,
+              checkOut,
+              checkInTime,
+              checkOutTime,
+              confirmation,
+              notes,
+              lat,
+              lon,
+              osmPlaceId,
+              source: pastedText ? 'pasted' : 'manual',
+              rawText: pastedText,
+            }),
+          ],
     )
     setName('')
     setCity('')
@@ -100,6 +132,9 @@ export function HotelsSection({ onMoveUp, onMoveDown }: Props) {
     setPhone('')
     setCheckIn('')
     setCheckOut('')
+    setCheckInTime('')
+    setCheckOutTime('')
+    setConfirmation('')
     setNotes('')
     setLat(undefined)
     setLon(undefined)
@@ -119,6 +154,9 @@ export function HotelsSection({ onMoveUp, onMoveDown }: Props) {
     setPhone(h.phone)
     setCheckIn(h.checkIn ?? '')
     setCheckOut(hotelDateDefaults(h).checkOut ?? '')
+    setCheckInTime(h.checkInTime ?? '')
+    setCheckOutTime(h.checkOutTime ?? '')
+    setConfirmation(h.confirmation ?? '')
     setNotes(h.notes)
     setLat(h.lat)
     setLon(h.lon)
@@ -168,7 +206,8 @@ export function HotelsSection({ onMoveUp, onMoveDown }: Props) {
               Remove
             </button>
           </div>
-          <div className="flex gap-3 mt-1 text-xs">
+          <div className="flex flex-wrap items-center gap-3 mt-1 text-xs">
+            {h.confirmation && <CopyPill value={h.confirmation} label="Ref" />}
             {h.address && (
               <button
                 type="button"
@@ -185,6 +224,8 @@ export function HotelsSection({ onMoveUp, onMoveDown }: Props) {
             )}
             {h.phone && <a href={`tel:${h.phone.replace(/[^\d+]/g, '')}`} className="text-[var(--color-pine)] underline">Call</a>}
             <button type="button" onClick={() => editHotel(h)} className="text-[var(--color-pine)] underline">Edit</button>
+            <InlineAttachButton recordId={h.id} category="hotel" tripId={h.tripId} compact />
+            <button type="button" onClick={() => requestOpen(h.id, 'trip')} className="text-[var(--color-muted)] underline">Trip</button>
           </div>
           {h.notes && <p className="text-xs text-[var(--color-muted)] mt-1 whitespace-pre-wrap">{h.notes}</p>}
           {h.rawText && <RawTextDisclosure text={h.rawText} />}
@@ -281,6 +322,29 @@ export function HotelsSection({ onMoveUp, onMoveDown }: Props) {
               className="w-full rounded-lg border border-[var(--color-border)] px-3 py-2 text-sm"
             />
           </label>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <input
+            value={confirmation}
+            onChange={(e) => setConfirmation(e.target.value)}
+            placeholder="Confirmation # (optional)"
+            className="flex-1 min-w-0 rounded-lg border border-[var(--color-border)] px-3 py-2 text-sm"
+          />
+          <input
+            type="time"
+            value={checkInTime}
+            aria-label="Check-in time"
+            onChange={(e) => setCheckInTime(e.target.value)}
+            className="w-28 rounded-lg border border-[var(--color-border)] px-2 py-2 text-sm"
+          />
+          <input
+            type="time"
+            value={checkOutTime}
+            aria-label="Check-out time"
+            onChange={(e) => setCheckOutTime(e.target.value)}
+            className="w-28 rounded-lg border border-[var(--color-border)] px-2 py-2 text-sm"
+          />
         </div>
 
         <input

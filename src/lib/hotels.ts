@@ -9,6 +9,11 @@ export interface SavedHotel {
   phone: string
   checkIn?: string // YYYY-MM-DD
   checkOut?: string // YYYY-MM-DD
+  checkInTime?: string // HH:mm
+  checkOutTime?: string // HH:mm
+  confirmation?: string
+  guests?: string
+  price?: string
   notes: string // freeform: room #, WiFi, checkout time, how to get there
   lat?: number
   lon?: number
@@ -53,6 +58,11 @@ export function newHotel(fields: {
   phone?: string
   checkIn?: string
   checkOut?: string
+  checkInTime?: string
+  checkOutTime?: string
+  confirmation?: string
+  guests?: string
+  price?: string
   notes?: string
   lat?: number
   lon?: number
@@ -70,6 +80,11 @@ export function newHotel(fields: {
     phone: fields.phone?.trim() ?? '',
     checkIn: fields.checkIn || undefined,
     checkOut: fields.checkOut || undefined,
+    checkInTime: fields.checkInTime?.trim() || undefined,
+    checkOutTime: fields.checkOutTime?.trim() || undefined,
+    confirmation: fields.confirmation?.trim() || undefined,
+    guests: fields.guests?.trim() || undefined,
+    price: fields.price?.trim() || undefined,
     notes: fields.notes?.trim() ?? '',
     lat: fields.lat,
     lon: fields.lon,
@@ -89,6 +104,11 @@ export function applyHotelEdit(hotel: SavedHotel, fields: {
   phone?: string
   checkIn?: string
   checkOut?: string
+  checkInTime?: string
+  checkOutTime?: string
+  confirmation?: string
+  guests?: string
+  price?: string
   notes?: string
   lat?: number
   lon?: number
@@ -104,6 +124,11 @@ export function applyHotelEdit(hotel: SavedHotel, fields: {
     phone: fields.phone?.trim() ?? '',
     checkIn: fields.checkIn || undefined,
     checkOut: fields.checkOut || undefined,
+    checkInTime: fields.checkInTime?.trim() || undefined,
+    checkOutTime: fields.checkOutTime?.trim() || undefined,
+    confirmation: fields.confirmation?.trim() || undefined,
+    guests: fields.guests?.trim() || undefined,
+    price: fields.price?.trim() || undefined,
     notes: fields.notes?.trim() ?? '',
     lat: fields.lat,
     lon: fields.lon,

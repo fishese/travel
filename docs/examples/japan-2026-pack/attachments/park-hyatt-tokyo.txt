@@ -1,0 +1,5 @@
+Sample Hotel Confirmation
+Park Hyatt Tokyo
+Check-in: 2026-08-25 15:00
+Check-out: 2026-08-28 12:00
+Confirmation: BK-9981

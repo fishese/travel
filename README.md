@@ -41,19 +41,34 @@ country cheatsheets, airport transfer guidance, an offline-readiness checklist,
 a grouped-currency expense log, PWA offline caching, backup/restore, and
 offline import of flight, hotel, and other booking confirmations.
 
-## Importing bookings
+## Importing trips & bookings
 
-In the Planner, **Import booking** accepts a pasted confirmation, a text file,
-or a PDF with a selectable text layer. It shows an editable preview and does
-not save until you confirm. Ordinary confirmations can stay in the public
-documents area. A file that looks like a passport or payment details defaults
-to the protected vault, and those numbers are removed from the booking text
-either way.
+Use the **Trip Switcher** pill in the header to create/edit trips (including
+linked country and default currency) or export any trip as a portable
+`.travelpack.zip`.
 
-The same screen imports a versioned JSON file when a confirmation is too
-awkward for the patterns. The format, schema, and an example are in
-[docs/IMPORT_FORMAT.md](docs/IMPORT_FORMAT.md). Personally authored HTML
-itineraries are separate and are not changed by this import.
+In **Planner → + Add**, you have three options:
+
+1. **Trip Pack** — load an AI-prepared folder or `.travelpack.zip` (`trip.json`
+   + `itinerary.html` + `attachments/`). All files link automatically to their
+   exact flights, hotels, and bookings. See
+   [docs/TRIP_PACK_SPEC.md](docs/TRIP_PACK_SPEC.md),
+   [docs/trip-pack.schema.json](docs/trip-pack.schema.json), and the
+   copy-pasteable [docs/AI_AGENT_PROMPT.md](docs/AI_AGENT_PROMPT.md).
+2. **Paste / PDFs** — paste confirmations or drop multiple PDFs/TXT/v1 JSON
+   files (`docs/IMPORT_FORMAT.md`) with editable preview before saving.
+3. **Quick Add** — add flights, hotels, or bookings manually (with multi-leg
+   flight paste support and inline multi-file attachments).
+
+Validate and zip a Trip Data Pack offline with:
+
+```text
+npm run --silent pack:check -- ./my-trip-folder --zip ./my-trip.travelpack.zip
+```
+
+Documents (PDFs, images, and HTML itineraries) open inside a built-in resumable
+viewer that re-hydrates automatically from IndexedDB when switching back from
+other apps instead of relying on ephemeral browser blob tabs.
 
 The bundled country database contains 26 destinations and 28 airport records.
 Visa, tax, arrival-form and emergency information is reference material: every

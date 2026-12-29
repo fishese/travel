@@ -1,0 +1,4 @@
+Sample Cathay Pacific Round-Trip E-Ticket
+Confirmation: CX7K2P
+CX500 2026-08-25 HKG 09:15 -> NRT 14:25
+CX501 2026-09-02 NRT 16:40 -> HKG 20:55

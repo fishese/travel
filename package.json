@@ -9,9 +9,11 @@
     "lint": "oxlint",
     "test": "vitest run",
     "import:check": "node scripts/check-import.mjs",
+    "pack:check": "node scripts/check-pack.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
+    "fflate": "^0.8.4",
     "idb": "^8.0.3",
     "pdfjs-dist": "^6.4.299",
     "react": "^19.2.7",

@@ -12,6 +12,11 @@ export interface SavedFlight {
   departureTime?: string // HH:mm, local to origin
   arrivalTime?: string // HH:mm, local to destination
   arrivalDate?: string // YYYY-MM-DD, local to destination
+  confirmation?: string
+  terminal?: string
+  gate?: string
+  seat?: string
+  passengers?: string[]
   notes?: string
   savedAt: string
 
@@ -47,10 +52,16 @@ export interface FlightFieldInput {
   departureTime?: string
   arrivalTime?: string
   arrivalDate?: string
+  confirmation?: string
+  terminal?: string
+  gate?: string
+  seat?: string
+  passengers?: string[]
   notes?: string
 }
 
 function normalizeFlightFields(fields: FlightFieldInput) {
+  const passengers = fields.passengers?.map((p) => p.trim()).filter(Boolean)
   return {
     flightIata: fields.flightIata.toUpperCase().replace(/\s+/g, ''),
     tripId: fields.tripId || undefined,
@@ -60,6 +71,11 @@ function normalizeFlightFields(fields: FlightFieldInput) {
     departureTime: fields.departureTime || undefined,
     arrivalTime: fields.arrivalTime || undefined,
     arrivalDate: fields.arrivalDate || undefined,
+    confirmation: fields.confirmation?.trim() || undefined,
+    terminal: fields.terminal?.trim() || undefined,
+    gate: fields.gate?.trim() || undefined,
+    seat: fields.seat?.trim() || undefined,
+    passengers: passengers && passengers.length > 0 ? passengers : undefined,
     notes: fields.notes?.trim() || undefined,
   }
 }
@@ -181,6 +197,11 @@ export function readLastAttempt(flightId: string): string | null {
 
 export function writeLastAttempt(flightId: string) {
   localStorage.setItem(lastAttemptKey(flightId), new Date().toISOString())
+}
+
+export function cleanupFlightStatusCache(flightId: string) {
+  localStorage.removeItem(cacheKey(flightId))
+  localStorage.removeItem(lastAttemptKey(flightId))
 }
 
 /** True once real-time data could plausibly exist for this flight — the

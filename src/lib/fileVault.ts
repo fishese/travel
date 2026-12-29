@@ -1,32 +1,99 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useMemo, useSyncExternalStore } from 'react'
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { VaultLockedError, getVaultKey, useVaultLock, type VaultKeyScope } from './vaultCrypto'
+import { getDeviceEncryptionKey, getPublicEncryptionKey } from './deviceCrypto'
+import { openDocument } from './docViewer'
 
-export type VaultCategory = 'flight' | 'hotel' | 'booking' | 'identity' | 'insurance' | 'dive-cert' | 'itinerary' | 'other'
+export type VaultCategory =
+  | 'flight'
+  | 'hotel'
+  | 'booking'
+  | 'identity'
+  | 'insurance'
+  | 'dive-cert'
+  | 'itinerary'
+  | 'other'
 
-export interface VaultFile {
+export interface VaultFileMeta {
   id: string
   tripId?: string
-  blob: Blob
   mimeType: string
   label: string
   category: VaultCategory
-  linkedId?: string // e.g. a dive cert's id, if this file belongs to one
-  /** Every record this file belongs to. linkedId stays the first one so older backups still resolve a link. */
+  protected: boolean
+  linkedId?: string
   linkedIds?: string[]
+  size: number
   savedAt: string
 }
 
-interface StoredVaultFile extends VaultFile {
+export interface VaultFile extends VaultFileMeta {
+  blob: Blob
+}
+
+export interface StoredVaultBlob {
+  id: string
+  blob: Blob
+  encrypted: boolean
+  iv?: Uint8Array
+  keyScope: VaultKeyScope
+  legacy?: boolean
+}
+
+export interface LegacyVaultRecord {
+  id?: string
+  tripId?: string
+  blob?: Blob
+  mimeType?: string
+  label?: string
+  category?: string
+  linkedId?: string
+  linkedIds?: string[]
+  savedAt?: string
   encrypted?: boolean
   iv?: Uint8Array
   keyScope?: VaultKeyScope
 }
 
+/**
+ * Pure converter used during the IndexedDB v2 → v3 upgrade to keep only
+ * dive-cert card photos while dropping all other legacy trip files.
+ */
+export function convertLegacyDiveCertRecord(
+  rec: LegacyVaultRecord | null | undefined,
+): { meta: VaultFileMeta; blob: StoredVaultBlob } | null {
+  if (!rec || rec.category !== 'dive-cert' || !rec.id || !rec.blob) return null
+  return {
+    meta: {
+      id: rec.id,
+      mimeType: rec.mimeType || 'image/jpeg',
+      label: rec.label || 'Dive cert',
+      category: 'dive-cert',
+      protected: false,
+      linkedId: rec.linkedId,
+      linkedIds: rec.linkedIds,
+      size: rec.blob.size ?? 0,
+      savedAt: rec.savedAt || new Date().toISOString(),
+    },
+    blob: {
+      id: rec.id,
+      blob: rec.blob,
+      encrypted: Boolean(rec.encrypted && rec.iv),
+      iv: rec.iv ?? new Uint8Array(0),
+      keyScope: rec.keyScope ?? 'device',
+      legacy: true,
+    },
+  }
+}
+
 interface VaultSchema extends DBSchema {
-  files: {
+  meta: {
     key: string
-    value: StoredVaultFile
+    value: VaultFileMeta
+  }
+  blobs: {
+    key: string
+    value: StoredVaultBlob
   }
 }
 
@@ -34,9 +101,30 @@ let dbPromise: Promise<IDBPDatabase<VaultSchema>> | null = null
 
 function getDB() {
   if (!dbPromise) {
-    dbPromise = openDB<VaultSchema>('travel-toolkit-vault', 2, {
-      upgrade(db) {
-        if (!db.objectStoreNames.contains('files')) db.createObjectStore('files', { keyPath: 'id' })
+    dbPromise = openDB<VaultSchema>('travel-toolkit-vault', 3, {
+      async upgrade(db, _oldVersion, _newVersion, tx) {
+        if (!db.objectStoreNames.contains('meta')) {
+          db.createObjectStore('meta', { keyPath: 'id' })
+        }
+        if (!db.objectStoreNames.contains('blobs')) {
+          db.createObjectStore('blobs', { keyPath: 'id' })
+        }
+        if ((db.objectStoreNames as unknown as DOMStringList).contains('files')) {
+          // Stay strictly within IDB operations during versionchange (no Web Crypto here).
+          const legacyStore = tx.objectStore('files' as never) as unknown as {
+            getAll: () => Promise<LegacyVaultRecord[]>
+          }
+          const legacyRecords = await legacyStore.getAll()
+          const metaStore = tx.objectStore('meta')
+          const blobStore = tx.objectStore('blobs')
+          for (const rec of legacyRecords) {
+            const converted = convertLegacyDiveCertRecord(rec)
+            if (!converted) continue
+            await metaStore.put(converted.meta)
+            await blobStore.put(converted.blob)
+          }
+          db.deleteObjectStore('files' as never)
+        }
       },
     })
   }
@@ -44,299 +132,543 @@ function getDB() {
 }
 
 function makeId() {
-  return Math.random().toString(36).slice(2, 9)
+  return crypto.randomUUID?.() ?? Math.random().toString(36).slice(2, 11)
+}
+
+export function defaultProtectedForCategory(category: VaultCategory): boolean {
+  return category === 'identity' || category === 'insurance'
+}
+
+function keyScopeForProtected(isProtected: boolean): VaultKeyScope {
+  return isProtected ? 'vault' : 'device'
+}
+
+function normalizeLinks(linkedId?: string, linkedIds?: string[]): { linkedId?: string; linkedIds?: string[] } {
+  const combined = [...(linkedIds ?? []), ...(linkedId ? [linkedId] : [])].filter(Boolean)
+  const unique = [...new Set(combined)]
+  return {
+    linkedId: unique[0],
+    linkedIds: unique.length > 0 ? unique : undefined,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Shared reactive metadata cache (zero blob decryption on list renders)
+// ---------------------------------------------------------------------------
+
+interface VaultIndexSnapshot {
+  files: VaultFileMeta[]
+  loading: boolean
 }
 
 const vaultListeners = new Set<() => void>()
+let indexSnapshot: VaultIndexSnapshot = { files: [], loading: true }
+let indexLoaded = false
+let indexInflight: Promise<VaultFileMeta[]> | null = null
 
-/** Lets open lists refresh after a save without each screen having to know who wrote the file. */
+function emitIndex(files: VaultFileMeta[]) {
+  indexSnapshot = { files: [...files].sort((a, b) => b.savedAt.localeCompare(a.savedAt)), loading: false }
+  indexLoaded = true
+  for (const listener of vaultListeners) listener()
+}
+
 export function subscribeVaultChanges(listener: () => void): () => void {
   vaultListeners.add(listener)
   return () => vaultListeners.delete(listener)
 }
 
-function notifyVaultChanged() {
-  for (const listener of vaultListeners) listener()
+export async function refreshVaultIndex(): Promise<VaultFileMeta[]> {
+  if (indexInflight) return indexInflight
+  indexInflight = (async () => {
+    try {
+      const db = await getDB()
+      const all = await db.getAll('meta')
+      emitIndex(all)
+      return all
+    } finally {
+      indexInflight = null
+    }
+  })()
+  return indexInflight
+}
+
+function ensureIndexLoaded() {
+  if (!indexLoaded && !indexInflight && typeof indexedDB !== 'undefined') {
+    void refreshVaultIndex()
+  }
+}
+
+function getIndexSnapshot(): VaultIndexSnapshot {
+  ensureIndexLoaded()
+  return indexSnapshot
+}
+
+export function useVaultIndex() {
+  const snap = useSyncExternalStore(
+    subscribeVaultChanges,
+    getIndexSnapshot,
+    () => indexSnapshot,
+  )
+  return { files: snap.files, loading: snap.loading, refresh: refreshVaultIndex }
+}
+
+// ---------------------------------------------------------------------------
+// Encryption helpers
+// ---------------------------------------------------------------------------
+
+async function encryptBlob(
+  blob: Blob,
+  isProtected: boolean,
+): Promise<{ blob: Blob; iv: Uint8Array; keyScope: VaultKeyScope }> {
+  const keyScope = keyScopeForProtected(isProtected)
+  const key = await getVaultKey(keyScope)
+  const iv = crypto.getRandomValues(new Uint8Array(12))
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv: Uint8Array.from(iv).buffer as ArrayBuffer },
+    key,
+    await blob.arrayBuffer(),
+  )
+  return {
+    blob: new Blob([ciphertext], { type: 'application/octet-stream' }),
+    iv,
+    keyScope,
+  }
+}
+
+async function reencryptLegacyBlob(id: string, plaintext: Blob): Promise<void> {
+  try {
+    const encrypted = await encryptBlob(plaintext, false)
+    const db = await getDB()
+    await db.put('blobs', {
+      id,
+      blob: encrypted.blob,
+      encrypted: true,
+      iv: encrypted.iv,
+      keyScope: encrypted.keyScope,
+      legacy: false,
+    })
+  } catch {
+    // Non-fatal: the plaintext blob is still returned and will retry on next read.
+  }
+}
+
+async function decryptWithKey(blob: Blob, iv: Uint8Array, key: CryptoKey, mimeType: string): Promise<Blob> {
+  const plaintext = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: Uint8Array.from(iv).buffer as ArrayBuffer },
+    key,
+    await blob.arrayBuffer(),
+  )
+  return new Blob([plaintext], { type: mimeType })
+}
+
+async function decryptBlobRecord(stored: StoredVaultBlob, mimeType: string): Promise<Blob> {
+  // Unencrypted pre-encryption legacy blob — return plaintext and lazily re-encrypt.
+  if (!stored.encrypted || !stored.iv || stored.iv.length === 0) {
+    const plain = new Blob([stored.blob], { type: mimeType })
+    void reencryptLegacyBlob(stored.id, plain)
+    return plain
+  }
+
+  let sawLocked = false
+  try {
+    const primaryKey = await getVaultKey(stored.keyScope)
+    const plain = await decryptWithKey(stored.blob, stored.iv, primaryKey, mimeType)
+    if (stored.legacy) {
+      void reencryptLegacyBlob(stored.id, plain)
+    }
+    return plain
+  } catch (err) {
+    if (err instanceof VaultLockedError) sawLocked = true
+    if (!stored.legacy) throw err
+  }
+
+  // Legacy v2 dive-cert blobs may have been encrypted with public, device, or vault key.
+  const fallbackLoaders: Array<() => Promise<CryptoKey>> = [
+    () => getPublicEncryptionKey(),
+    () => getDeviceEncryptionKey(),
+    () => getVaultKey('vault'),
+  ]
+  for (const loadKey of fallbackLoaders) {
+    try {
+      const key = await loadKey()
+      const plain = await decryptWithKey(stored.blob, stored.iv, key, mimeType)
+      void reencryptLegacyBlob(stored.id, plain)
+      return plain
+    } catch (err) {
+      if (err instanceof VaultLockedError) sawLocked = true
+    }
+  }
+
+  if (sawLocked) throw new VaultLockedError()
+  throw new Error('Could not decrypt file.')
+}
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+
+export interface SaveFileOptions {
+  linkedId?: string
+  linkedIds?: string[]
+  tripId?: string
+  protected?: boolean
 }
 
 export async function saveFile(
   file: File | Blob,
   label: string,
   category: VaultCategory,
-  linkedId?: string,
-  tripId?: string,
-  linkedIds?: string[],
-): Promise<VaultFile> {
-  const db = await getDB()
-  const links = linkedIds?.filter(Boolean)
-  const record: VaultFile = {
-    id: makeId(),
-    tripId,
-    blob: file,
+  options: SaveFileOptions = {},
+): Promise<VaultFileMeta> {
+  const isProtected = options.protected ?? defaultProtectedForCategory(category)
+  const { linkedId, linkedIds } = normalizeLinks(options.linkedId, options.linkedIds)
+  const id = makeId()
+  const meta: VaultFileMeta = {
+    id,
+    tripId: options.tripId || undefined,
     mimeType: file.type || 'application/octet-stream',
-    label,
+    label: label.trim() || (file instanceof File ? file.name : 'Document'),
     category,
-    linkedId: linkedId ?? links?.[0],
-    linkedIds: links && links.length > 0 ? [...new Set(links)] : undefined,
+    protected: isProtected,
+    linkedId,
+    linkedIds,
+    size: file.size,
     savedAt: new Date().toISOString(),
   }
-  const encrypted = await encryptBlob(file, category)
-  await db.put('files', { ...record, blob: encrypted.blob, encrypted: true, iv: encrypted.iv, keyScope: encrypted.keyScope })
-  notifyVaultChanged()
-  return record
+
+  const encrypted = await encryptBlob(file, isProtected)
+  const blobRecord: StoredVaultBlob = {
+    id,
+    blob: encrypted.blob,
+    encrypted: true,
+    iv: encrypted.iv,
+    keyScope: encrypted.keyScope,
+  }
+
+  const db = await getDB()
+  const tx = db.transaction(['meta', 'blobs'], 'readwrite')
+  await tx.objectStore('meta').put(meta)
+  await tx.objectStore('blobs').put(blobRecord)
+  await tx.done
+
+  emitIndex([...(indexLoaded ? indexSnapshot.files : []), meta])
+  return meta
 }
 
-async function decryptWithScope(
-  blob: Blob,
-  iv: Uint8Array,
-  mimeType: string,
-  keyScope: VaultKeyScope,
-): Promise<Blob | 'locked' | 'wrong-key'> {
-  try {
-    const key = await getVaultKey(keyScope)
-    const plaintext = await crypto.subtle.decrypt(
-      { name: 'AES-GCM', iv: Uint8Array.from(iv).buffer as ArrayBuffer },
-      key,
-      await blob.arrayBuffer(),
-    )
-    return new Blob([plaintext], { type: mimeType })
-  } catch (error) {
-    if (error instanceof VaultLockedError) return 'locked'
-    return 'wrong-key'
-  }
+export async function getFileMeta(id: string): Promise<VaultFileMeta | undefined> {
+  if (indexLoaded) return indexSnapshot.files.find((f) => f.id === id)
+  const db = await getDB()
+  return db.get('meta', id)
 }
 
-async function readStoredFile(record: StoredVaultFile): Promise<VaultFile> {
-  if (!record.encrypted || !record.iv) {
-    // Files saved by pre-encryption versions are migrated lazily when first read.
-    const encrypted = await encryptBlob(record.blob, record.category)
-    const db = await getDB()
-    await db.put('files', { ...record, blob: encrypted.blob, encrypted: true, iv: encrypted.iv, keyScope: encrypted.keyScope })
-    return { ...record, blob: record.blob }
-  }
-
-  const storedScope = record.keyScope ?? 'vault'
-  const wantedScope = keyScopeForCategory(record.category)
-  const scopes: VaultKeyScope[] = storedScope === wantedScope ? [storedScope] : [storedScope, wantedScope]
-  if (isDeviceScopedCategory(record.category) && !scopes.includes('device')) scopes.push('device')
-
-  let plaintext: Blob | null = null
-  let usedScope: VaultKeyScope | null = null
-  let sawLocked = false
-  for (const scope of scopes) {
-    const result = await decryptWithScope(record.blob, record.iv, record.mimeType, scope)
-    if (result === 'locked') {
-      sawLocked = true
-      continue
-    }
-    if (result === 'wrong-key') continue
-    plaintext = result
-    usedScope = scope
-    break
-  }
-  if (!plaintext || !usedScope) {
-    if (sawLocked) throw new VaultLockedError()
-    throw new Error('Could not decrypt file.')
-  }
-
-  if (usedScope !== wantedScope) {
-    const encrypted = await encryptBlob(plaintext, record.category)
-    const db = await getDB()
-    await db.put('files', { ...record, blob: encrypted.blob, encrypted: true, iv: encrypted.iv, keyScope: encrypted.keyScope })
-  }
-
-  const { encrypted: _encrypted, iv: _iv, keyScope: _keyScope, ...plainRecord } = record
-  return { ...plainRecord, blob: plaintext }
-}
-
+/** Reads metadata and decrypts ONLY the requested file's blob on demand. */
 export async function getFile(id: string): Promise<VaultFile | undefined> {
   const db = await getDB()
-  const record = await db.get('files', id)
-  return record ? readStoredFile(record) : undefined
+  const [meta, stored] = await Promise.all([db.get('meta', id), db.get('blobs', id)])
+  if (!meta || !stored) return undefined
+  const blob = await decryptBlobRecord(stored, meta.mimeType)
+  return { ...meta, blob }
 }
 
+/** Full decrypting list — used ONLY for backup/pack export, never for card renders. */
 export async function listFiles(category?: VaultCategory, tripId?: string): Promise<VaultFile[]> {
   const db = await getDB()
-  const all = await db.getAll('files')
-  const filtered = all.filter((f) => (!category || f.category === category) && (!tripId || f.tripId === tripId))
-  const readable = await Promise.all(
-    filtered.map(async (file) => {
+  const metas = (await db.getAll('meta')).filter(
+    (m) => (!category || m.category === category) && (!tripId || m.tripId === tripId),
+  )
+  const results = await Promise.all(
+    metas.map(async (meta) => {
+      const stored = await db.get('blobs', meta.id)
+      if (!stored) return null
       try {
-        return await readStoredFile(file)
+        const blob = await decryptBlobRecord(stored, meta.mimeType)
+        return { ...meta, blob }
       } catch (error) {
-        // A password-locked file is omitted from mixed lists, allowing
-        // intentionally device-only categories (booking/itinerary/dive cert)
-        // to remain usable while protected files stay hidden.
         if (error instanceof VaultLockedError) return null
         throw error
       }
     }),
   )
-  return readable.filter((file): file is VaultFile => file !== null)
+  return results.filter((item): item is VaultFile => item !== null)
+}
+
+export async function updateFileMeta(
+  id: string,
+  patch: Partial<Pick<VaultFileMeta, 'label' | 'category' | 'tripId' | 'linkedId' | 'linkedIds'>>,
+): Promise<VaultFileMeta | undefined> {
+  const db = await getDB()
+  const existing = await db.get('meta', id)
+  if (!existing) return undefined
+  const hasLinks = 'linkedId' in patch || 'linkedIds' in patch
+  const links = hasLinks
+    ? normalizeLinks(patch.linkedId, patch.linkedIds)
+    : { linkedId: existing.linkedId, linkedIds: existing.linkedIds }
+  const updated: VaultFileMeta = {
+    ...existing,
+    ...patch,
+    label: patch.label !== undefined ? patch.label.trim() || existing.label : existing.label,
+    tripId: 'tripId' in patch ? patch.tripId || undefined : existing.tripId,
+    linkedId: links.linkedId,
+    linkedIds: links.linkedIds,
+  }
+  await db.put('meta', updated)
+  await refreshVaultIndex()
+  return updated
+}
+
+export async function setFileProtected(id: string, isProtected: boolean): Promise<VaultFileMeta | undefined> {
+  const file = await getFile(id)
+  if (!file) return undefined
+  if (file.protected === isProtected) return file
+
+  const encrypted = await encryptBlob(file.blob, isProtected)
+  const meta: VaultFileMeta = {
+    id: file.id,
+    tripId: file.tripId,
+    mimeType: file.mimeType,
+    label: file.label,
+    category: file.category,
+    protected: isProtected,
+    linkedId: file.linkedId,
+    linkedIds: file.linkedIds,
+    size: file.size,
+    savedAt: file.savedAt,
+  }
+  const blobRecord: StoredVaultBlob = {
+    id: file.id,
+    blob: encrypted.blob,
+    encrypted: true,
+    iv: encrypted.iv,
+    keyScope: encrypted.keyScope,
+  }
+
+  const db = await getDB()
+  const tx = db.transaction(['meta', 'blobs'], 'readwrite')
+  await tx.objectStore('meta').put(meta)
+  await tx.objectStore('blobs').put(blobRecord)
+  await tx.done
+  await refreshVaultIndex()
+  return meta
+}
+
+export async function linkFileToRecord(fileId: string, recordId: string): Promise<void> {
+  const existing = await getFileMeta(fileId)
+  if (!existing) return
+  const nextIds = [...new Set([...(existing.linkedIds ?? []), ...(existing.linkedId ? [existing.linkedId] : []), recordId])]
+  await updateFileMeta(fileId, { linkedId: nextIds[0], linkedIds: nextIds })
+}
+
+export async function unlinkRecordFromFiles(recordId: string): Promise<void> {
+  const db = await getDB()
+  const metas = await db.getAll('meta')
+  const changed: VaultFileMeta[] = []
+  for (const meta of metas) {
+    const current = [...new Set([...(meta.linkedIds ?? []), ...(meta.linkedId ? [meta.linkedId] : [])])]
+    if (!current.includes(recordId)) continue
+    const next = current.filter((id) => id !== recordId)
+    changed.push({
+      ...meta,
+      linkedId: next[0],
+      linkedIds: next.length > 0 ? next : undefined,
+    })
+  }
+  if (!changed.length) return
+  const tx = db.transaction('meta', 'readwrite')
+  for (const meta of changed) await tx.store.put(meta)
+  await tx.done
+  await refreshVaultIndex()
+}
+
+export async function unassignTripFiles(tripId: string): Promise<void> {
+  if (!tripId) return
+  const db = await getDB()
+  const metas = await db.getAll('meta')
+  const affected = metas.filter((m) => m.tripId === tripId)
+  if (!affected.length) return
+  const tx = db.transaction('meta', 'readwrite')
+  for (const meta of affected) {
+    await tx.store.put({ ...meta, tripId: undefined })
+  }
+  await tx.done
+  await refreshVaultIndex()
+}
+
+export async function updateFileTrip(id: string, tripId: string | undefined): Promise<void> {
+  await updateFileMeta(id, { tripId })
+}
+
+export async function recategorizeFile(id: string, category: VaultCategory): Promise<void> {
+  await updateFileMeta(id, { category })
 }
 
 export async function deleteFile(id: string): Promise<void> {
   const db = await getDB()
-  await db.delete('files', id)
-  notifyVaultChanged()
+  const tx = db.transaction(['meta', 'blobs'], 'readwrite')
+  await tx.objectStore('meta').delete(id)
+  await tx.objectStore('blobs').delete(id)
+  await tx.done
+  if (indexLoaded) {
+    emitIndex(indexSnapshot.files.filter((f) => f.id !== id))
+  } else {
+    await refreshVaultIndex()
+  }
 }
 
-/** Changes non-content metadata without decrypting or re-encrypting the file.
- * This keeps assignment possible for a device-only booking/itinerary file
- * even while the password-protected vault is locked. */
-export async function updateFileTrip(id: string, tripId: string | undefined): Promise<void> {
-  const db = await getDB()
-  const record = await db.get('files', id)
-  if (!record) return
-  await db.put('files', { ...record, tripId })
-  notifyVaultChanged()
-}
-
-/** Changes a file's category (and therefore its encryption scope) without
- * minting a new id. Used to move a booking confirmation out of the
- * password-protected vault into the unlocked Documents list. */
-export async function recategorizeFile(id: string, category: VaultCategory): Promise<void> {
-  const file = await getFile(id)
-  if (!file) return
-  await putFile({
-    ...file,
-    category,
-    linkedId: category === file.category ? file.linkedId : undefined,
-    linkedIds: category === file.category ? file.linkedIds : undefined,
-  })
-}
-
-/** Writes a VaultFile record as-is, preserving its id — unlike saveFile,
- * which always mints a fresh id/timestamp for a genuinely new upload.
- * Used by session import to restore files with the exact same ids they
- * had at export time, since other saved data (a dive cert's photoFileId,
- * for instance) references those ids directly. */
 export async function putFile(record: VaultFile): Promise<void> {
-  const db = await getDB()
-  const encrypted = await encryptBlob(record.blob, record.category)
-  await db.put('files', { ...record, blob: encrypted.blob, encrypted: true, iv: encrypted.iv, keyScope: encrypted.keyScope })
-  notifyVaultChanged()
-}
-
-/** Replaces the vault in one IndexedDB transaction. Encryption is completed
- * before the transaction starts, so quota/decode failures cannot erase the
- * existing vault. */
-export async function replaceAllFiles(records: VaultFile[]): Promise<void> {
-  const encryptedRecords: StoredVaultFile[] = []
-  for (const record of records) {
-    const encrypted = await encryptBlob(record.blob, record.category)
-    encryptedRecords.push({ ...record, blob: encrypted.blob, encrypted: true, iv: encrypted.iv, keyScope: encrypted.keyScope })
+  const isProtected = record.protected ?? defaultProtectedForCategory(record.category)
+  const { linkedId, linkedIds } = normalizeLinks(record.linkedId, record.linkedIds)
+  const meta: VaultFileMeta = {
+    id: record.id,
+    tripId: record.tripId || undefined,
+    mimeType: record.mimeType || 'application/octet-stream',
+    label: record.label,
+    category: record.category,
+    protected: isProtected,
+    linkedId,
+    linkedIds,
+    size: record.size ?? record.blob.size,
+    savedAt: record.savedAt,
+  }
+  const encrypted = await encryptBlob(record.blob, isProtected)
+  const blobRecord: StoredVaultBlob = {
+    id: record.id,
+    blob: encrypted.blob,
+    encrypted: true,
+    iv: encrypted.iv,
+    keyScope: encrypted.keyScope,
   }
   const db = await getDB()
-  const tx = db.transaction('files', 'readwrite')
-  await tx.store.clear()
-  for (const record of encryptedRecords) await tx.store.put(record)
+  const tx = db.transaction(['meta', 'blobs'], 'readwrite')
+  await tx.objectStore('meta').put(meta)
+  await tx.objectStore('blobs').put(blobRecord)
   await tx.done
-  notifyVaultChanged()
+  await refreshVaultIndex()
 }
 
-function keyScopeForCategory(category?: VaultCategory): VaultKeyScope {
-  return category === 'dive-cert' || category === 'itinerary' || category === 'booking' ? 'device' : 'vault'
+export async function replaceAllFiles(records: VaultFile[]): Promise<void> {
+  const prepared: Array<{ meta: VaultFileMeta; blobRecord: StoredVaultBlob }> = []
+  for (const record of records) {
+    const isProtected = record.protected ?? defaultProtectedForCategory(record.category)
+    const { linkedId, linkedIds } = normalizeLinks(record.linkedId, record.linkedIds)
+    const encrypted = await encryptBlob(record.blob, isProtected)
+    prepared.push({
+      meta: {
+        id: record.id,
+        tripId: record.tripId || undefined,
+        mimeType: record.mimeType || 'application/octet-stream',
+        label: record.label,
+        category: record.category,
+        protected: isProtected,
+        linkedId,
+        linkedIds,
+        size: record.size ?? record.blob.size,
+        savedAt: record.savedAt,
+      },
+      blobRecord: {
+        id: record.id,
+        blob: encrypted.blob,
+        encrypted: true,
+        iv: encrypted.iv,
+        keyScope: encrypted.keyScope,
+      },
+    })
+  }
+  const db = await getDB()
+  const tx = db.transaction(['meta', 'blobs'], 'readwrite')
+  await tx.objectStore('meta').clear()
+  await tx.objectStore('blobs').clear()
+  for (const item of prepared) {
+    await tx.objectStore('meta').put(item.meta)
+    await tx.objectStore('blobs').put(item.blobRecord)
+  }
+  await tx.done
+  emitIndex(prepared.map((item) => item.meta))
 }
 
-function isDeviceScopedCategory(category: VaultCategory): boolean {
-  return keyScopeForCategory(category) === 'device'
+export async function clearAllFiles(): Promise<void> {
+  const db = await getDB()
+  const tx = db.transaction(['meta', 'blobs'], 'readwrite')
+  await tx.objectStore('meta').clear()
+  await tx.objectStore('blobs').clear()
+  await tx.done
+  emitIndex([])
 }
 
-/** Re-encrypts reference-only files when the vault password changes. The
- * source key is the old device/vault key; the target is the device-only public
- * key (or the unwrapped vault key when removing the password). */
+/** Ensures all unprotected (device-scoped) blobs are encrypted with targetKey. */
 export async function migrateDeviceScopedFiles(sourceKey: CryptoKey, targetKey: CryptoKey): Promise<void> {
   const db = await getDB()
-  const records = await db.getAll('files')
-  const publicKey = await getVaultKey('device')
-  const tx = db.transaction('files', 'readwrite')
-  for (const record of records) {
-    if (!isDeviceScopedCategory(record.category)) continue
-    let plaintext: ArrayBuffer
-    if (!record.encrypted || !record.iv) {
-      plaintext = await record.blob.arrayBuffer()
+  const metas = await db.getAll('meta')
+  const unprotected = metas.filter((m) => !m.protected)
+  if (!unprotected.length) return
+
+  const updates: StoredVaultBlob[] = []
+  for (const meta of unprotected) {
+    const stored = await db.get('blobs', meta.id)
+    if (!stored) continue
+    let plaintext: ArrayBuffer | null = null
+    if (!stored.encrypted || !stored.iv || stored.iv.length === 0) {
+      plaintext = await stored.blob.arrayBuffer()
     } else {
-      const ciphertext = await record.blob.arrayBuffer()
-      const iv = { name: 'AES-GCM', iv: Uint8Array.from(record.iv).buffer as ArrayBuffer }
+      const ivParam = { name: 'AES-GCM', iv: Uint8Array.from(stored.iv).buffer as ArrayBuffer }
+      const ciphertext = await stored.blob.arrayBuffer()
       try {
-        plaintext = await crypto.subtle.decrypt(iv, sourceKey, ciphertext)
+        await crypto.subtle.decrypt(ivParam, targetKey, ciphertext)
+        continue // already encrypted with targetKey
       } catch {
-        // Files written by an earlier version may already be tagged as
-        // device-scoped but still use the previous device key.
-        plaintext = await crypto.subtle.decrypt(iv, publicKey, ciphertext)
+        // try sourceKey below
+      }
+      try {
+        plaintext = await crypto.subtle.decrypt(ivParam, sourceKey, ciphertext)
+      } catch {
+        continue
       }
     }
-    const iv = crypto.getRandomValues(new Uint8Array(12))
-    const ciphertext = await crypto.subtle.encrypt(
-      { name: 'AES-GCM', iv: Uint8Array.from(iv).buffer as ArrayBuffer },
+    const nextIv = crypto.getRandomValues(new Uint8Array(12))
+    const nextCipher = await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: Uint8Array.from(nextIv).buffer as ArrayBuffer },
       targetKey,
       plaintext,
     )
-    await tx.store.put({ ...record, blob: new Blob([ciphertext], { type: 'application/octet-stream' }), encrypted: true, iv, keyScope: 'device' })
+    updates.push({
+      id: meta.id,
+      blob: new Blob([nextCipher], { type: 'application/octet-stream' }),
+      encrypted: true,
+      iv: nextIv,
+      keyScope: 'device',
+      legacy: false,
+    })
   }
+
+  if (!updates.length) return
+  const tx = db.transaction('blobs', 'readwrite')
+  for (const item of updates) await tx.store.put(item)
   await tx.done
 }
 
-async function encryptBlob(blob: Blob, category?: VaultCategory): Promise<{ blob: Blob; iv: Uint8Array; keyScope: VaultKeyScope }> {
-  const keyScope = keyScopeForCategory(category)
-  const key = await getVaultKey(keyScope)
-  const iv = crypto.getRandomValues(new Uint8Array(12))
-  const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: Uint8Array.from(iv).buffer as ArrayBuffer }, key, await blob.arrayBuffer())
-  return { blob: new Blob([ciphertext], { type: 'application/octet-stream' }), iv, keyScope }
-}
-
-/** Wipes the entire vault — used by session import's "replace everything"
- * restore, right before repopulating it from the backup. */
-export async function clearAllFiles(): Promise<void> {
-  const db = await getDB()
-  await db.clear('files')
-  notifyVaultChanged()
-}
-
-/** Caller must URL.revokeObjectURL() this when done with it (e.g. a
- * useEffect cleanup) — otherwise the blob stays pinned in memory. */
+/** Caller must URL.revokeObjectURL() this when done with it. */
 export function fileObjectUrl(file: VaultFile): string {
   return URL.createObjectURL(file.blob)
 }
 
-/** Opens a vault file in a new tab. Deliberately not revoking the object
- * URL immediately — the new tab needs it to stay valid, and it'll be
- * cleaned up when that tab is closed/navigated away from. A minor,
- * bounded leak rather than a broken "open" action. */
-export function openVaultFile(file: VaultFile): void {
-  const url = fileObjectUrl(file)
-  window.open(url, '_blank')
+/** Opens a file in the resumable in-app DocumentViewer instead of a raw blob tab. */
+export function openVaultFile(fileOrId: VaultFileMeta | string): void {
+  openDocument(typeof fileOrId === 'string' ? fileOrId : fileOrId.id)
 }
 
-/** IndexedDB isn't reactive the way the localStorage-backed useSetting is.
- * Saves and deletes notify subscribers so an attachment shows up on the
- * booking it was linked to without reopening the section. */
+/** Reactive metadata selector — zero blob decryption. */
 export function useVaultFiles(category?: VaultCategory, tripId?: string) {
-  const [files, setFiles] = useState<VaultFile[]>([])
-  const [loading, setLoading] = useState(true)
-  const [locked, setLocked] = useState(false)
+  const { files, loading, refresh } = useVaultIndex()
   const vault = useVaultLock()
 
-  const refresh = useCallback(async () => {
-    try {
-      setFiles(await listFiles(category, tripId))
-      setLocked(vault.status === 'locked')
-    } catch (error) {
-      if (error instanceof VaultLockedError) {
-        setFiles([])
-        setLocked(true)
-      } else throw error
-    } finally {
-      setLoading(false)
-    }
-  }, [category, tripId, vault.status])
+  const filtered = useMemo(() => {
+    const isLocked = vault.status === 'locked'
+    return files.filter((f) => {
+      if (isLocked && f.protected) return false
+      if (category && f.category !== category) return false
+      if (tripId && f.tripId !== tripId) return false
+      return true
+    })
+  }, [files, category, tripId, vault.status])
 
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-
-  useEffect(() => subscribeVaultChanges(() => { void refresh() }), [refresh])
-
-  return { files, loading, locked, refresh }
+  return { files: filtered, loading, locked: vault.status === 'locked', refresh }
 }

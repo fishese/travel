@@ -110,12 +110,23 @@ export function findDates(text: string, today: string = localDateStr()): FoundDa
     pushDate(found, match.index, match.index + match[0].length, +match[1], +match[2], +match[3], today)
   }
 
-  for (const match of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH_NAMES_PATTERN})\\.?,?\\s*(\\d{4})?\\b`, 'gi'))) {
-    pushDate(found, match.index, match.index + match[0].length, match[3] ? +match[3] : undefined, MONTHS[match[2].toLowerCase()], +match[1], today)
+  for (const match of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+(${MONTH_NAMES_PATTERN})\\.?,?[\\s-]*(\\d{2}|\\d{4})?\\b`, 'gi'))) {
+    const rawYear = match[3] ? +match[3] : undefined
+    const year = rawYear !== undefined ? (rawYear < 100 ? 2000 + rawYear : rawYear) : undefined
+    pushDate(found, match.index, match.index + match[0].length, year, MONTHS[match[2].toLowerCase()], +match[1], today)
   }
 
-  for (const match of text.matchAll(new RegExp(`\\b(${MONTH_NAMES_PATTERN})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(\\d{4})?\\b`, 'gi'))) {
-    pushDate(found, match.index, match.index + match[0].length, match[3] ? +match[3] : undefined, MONTHS[match[1].toLowerCase()], +match[2], today)
+  for (const match of text.matchAll(new RegExp(`\\b(${MONTH_NAMES_PATTERN})\\.?[\\s-]+(\\d{1,2})(?:st|nd|rd|th)?,?[\\s-]*(\\d{2}|\\d{4})?\\b`, 'gi'))) {
+    const rawYear = match[3] ? +match[3] : undefined
+    const year = rawYear !== undefined ? (rawYear < 100 ? 2000 + rawYear : rawYear) : undefined
+    pushDate(found, match.index, match.index + match[0].length, year, MONTHS[match[1].toLowerCase()], +match[2], today)
+  }
+
+  // Compact GDS flight dates like "25AUG26" or "25AUG"
+  for (const match of text.matchAll(new RegExp(`(?<![A-Z0-9])(\\d{1,2})(${MONTH_NAMES_PATTERN})(\\d{2}|\\d{4})?(?![A-Z0-9])`, 'gi'))) {
+    const rawYear = match[3] ? +match[3] : undefined
+    const year = rawYear !== undefined ? (rawYear < 100 ? 2000 + rawYear : rawYear) : undefined
+    pushDate(found, match.index, match.index + match[0].length, year, MONTHS[match[2].toLowerCase()], +match[1], today)
   }
 
   for (const match of text.matchAll(/(?<!\d)(\d{1,2})[./](\d{1,2})[./](\d{4})(?!\d)/g)) {
@@ -197,6 +208,20 @@ export function findTimes(text: string): TimeHit[] {
     if (ampm === 'pm' && h < 12) h += 12
     if (ampm === 'am' && h === 12) h = 0
     hits.push({ time: `${pad2(h)}:${match[2]}`, index: match.index, end: match.index + match[0].length })
+  }
+
+  // Shorthand AM/PM like "8am", "2pm", "12pm"
+  for (const match of text.matchAll(/(?<![\d:])(1[0-2]|[1-9])\s*([AaPp][Mm])(?![a-zA-Z])/g)) {
+    let h = +match[1]
+    const ampm = match[2].toLowerCase()
+    if (ampm === 'pm' && h < 12) h += 12
+    if (ampm === 'am' && h === 12) h = 0
+    hits.push({ time: `${pad2(h)}:00`, index: match.index, end: match.index + match[0].length })
+  }
+
+  // 4-digit airline times with explicit unit suffix like "0845H", "0845 hrs", "0845 local"
+  for (const match of text.matchAll(/(?<!\d)([01]\d|2[0-3])([0-5]\d)\s*(?:H|hrs?|hours?|local)\b/gi)) {
+    hits.push({ time: `${match[1]}:${match[2]}`, index: match.index, end: match.index + match[0].length })
   }
 
   return resolveTimeOverlaps(hits)

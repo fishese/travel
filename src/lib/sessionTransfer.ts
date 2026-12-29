@@ -1,4 +1,4 @@
-import { listFiles, putFile, replaceAllFiles, type VaultFile } from './fileVault'
+import { defaultProtectedForCategory, listFiles, putFile, replaceAllFiles, type VaultFile } from './fileVault'
 import { writeSettingExternally } from './useSetting'
 import { decryptBackupEnvelope, encryptBackupText, isEncryptedBackup, type EncryptedBackupEnvelope } from './backupCrypto'
 
@@ -24,6 +24,7 @@ const MERGEABLE_LIST_KEYS = [
   { key: 'travel_bookings', label: 'bookings' as const },
   { key: 'travel_dive_certs', label: 'dive certs' as const },
   { key: 'travel_trips', label: 'trips' as const },
+  { key: 'travel_expenses', label: 'expenses' as const },
 ]
 const DISMISSED_REMINDERS_KEY = 'travel_dismissed_reminders'
 
@@ -34,9 +35,11 @@ interface ExportedFile {
   mimeType: string
   label: string
   category: VaultFile['category']
+  protected?: boolean
   tripId?: string
   linkedId?: string
   linkedIds?: string[]
+  size?: number
   savedAt: string
   dataBase64: string
 }
@@ -84,9 +87,11 @@ async function buildSessionExport(): Promise<SessionExport> {
       mimeType: f.mimeType,
       label: f.label,
       category: f.category,
+      protected: f.protected,
       tripId: f.tripId,
       linkedId: f.linkedId,
       linkedIds: f.linkedIds,
+      size: f.size,
       savedAt: f.savedAt,
       dataBase64: await blobToBase64(f.blob),
     })),
@@ -128,7 +133,7 @@ export interface ReplaceSummary {
 
 export interface MergeSummary {
   mode: 'merge'
-  added: { flights: number; hotels: number; bookings: number; 'dive certs': number; trips: number; files: number }
+  added: { flights: number; hotels: number; bookings: number; 'dive certs': number; trips: number; expenses: number; files: number }
 }
 
 export type ImportSummary = ReplaceSummary | MergeSummary
@@ -144,7 +149,7 @@ function parseJsonArray<T>(raw: string | undefined | null): T[] {
 }
 
 async function mergeSession(data: SessionExport): Promise<MergeSummary> {
-  const added: MergeSummary['added'] = { flights: 0, hotels: 0, bookings: 0, 'dive certs': 0, trips: 0, files: 0 }
+  const added: MergeSummary['added'] = { flights: 0, hotels: 0, bookings: 0, 'dive certs': 0, trips: 0, expenses: 0, files: 0 }
 
   for (const { key, label } of MERGEABLE_LIST_KEYS) {
     const current = parseJsonArray<{ id: string }>(localStorage.getItem(key))
@@ -170,15 +175,18 @@ async function mergeSession(data: SessionExport): Promise<MergeSummary> {
   const existingIds = new Set(existingFiles.map((f) => f.id))
   for (const f of data.files) {
     if (existingIds.has(f.id)) continue
+    const blob = base64ToBlob(f.dataBase64, f.mimeType)
     await putFile({
       id: f.id,
-      blob: base64ToBlob(f.dataBase64, f.mimeType),
+      blob,
       mimeType: f.mimeType,
       label: f.label,
       category: f.category,
+      protected: f.protected ?? defaultProtectedForCategory(f.category),
       tripId: f.tripId,
       linkedId: f.linkedId,
       linkedIds: f.linkedIds,
+      size: f.size ?? blob.size,
       savedAt: f.savedAt,
     })
     added.files++
@@ -188,17 +196,22 @@ async function mergeSession(data: SessionExport): Promise<MergeSummary> {
 }
 
 async function replaceSession(data: SessionExport): Promise<ReplaceSummary> {
-  const preparedFiles: VaultFile[] = data.files.map((f) => ({
+  const preparedFiles: VaultFile[] = data.files.map((f) => {
+    const blob = base64ToBlob(f.dataBase64, f.mimeType)
+    return {
       id: f.id,
-      blob: base64ToBlob(f.dataBase64, f.mimeType),
+      blob,
       mimeType: f.mimeType,
       label: f.label,
       category: f.category,
+      protected: f.protected ?? defaultProtectedForCategory(f.category),
       tripId: f.tripId,
       linkedId: f.linkedId,
       linkedIds: f.linkedIds,
+      size: f.size ?? blob.size,
       savedAt: f.savedAt,
-  }))
+    }
+  })
   await replaceAllFiles(preparedFiles)
 
   for (const key of Object.keys(localStorage)) {

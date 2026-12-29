@@ -1,4 +1,4 @@
-import { saveFile, useVaultFiles, type VaultFile } from './fileVault'
+import { saveFile, useVaultFiles, type VaultFileMeta } from './fileVault'
 
 function extractTitle(html: string): string | null {
   const match = html.match(/<title[^>]*>([^<]*)<\/title>/i)
@@ -20,8 +20,8 @@ export function useSavedItineraries(tripId?: string) {
 /** Reads the file once up front to pull a nicer label from its <title>
  * tag than the raw filename would give — falls back to the filename
  * (minus extension) if there's no title to find. */
-export async function saveItinerary(file: File, tripId?: string): Promise<VaultFile> {
+export async function saveItinerary(file: File, tripId?: string): Promise<VaultFileMeta> {
   const text = await file.text()
   const title = extractTitle(text) || file.name.replace(/\.html?$/i, '')
-  return saveFile(file, title, 'itinerary', undefined, tripId)
+  return saveFile(file, title, 'itinerary', { tripId, protected: false })
 }

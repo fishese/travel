@@ -29,6 +29,8 @@ export interface Booking {
   time?: string // HH:mm, optional — used for sorting within a day
   category: BookingCategory
   label: string // freeform: "Hadestown 18:45 showing"
+  confirmation?: string
+  location?: string
   notes?: string
   operator?: string
   serviceNumber?: string
@@ -67,6 +69,8 @@ export interface BookingFieldInput {
   time?: string
   category: BookingCategory
   label: string
+  confirmation?: string
+  location?: string
   notes?: string
   operator?: string
   serviceNumber?: string
@@ -85,6 +89,8 @@ function normalizeBookingFields(fields: BookingFieldInput) {
     time: fields.time?.trim() || undefined,
     category: fields.category,
     label: fields.label.trim(),
+    confirmation: fields.confirmation?.trim() || undefined,
+    location: fields.location?.trim() || undefined,
     notes: fields.notes?.trim() || undefined,
     operator: fields.operator?.trim() || undefined,
     serviceNumber: fields.serviceNumber?.trim() || undefined,

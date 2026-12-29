@@ -1,15 +1,7 @@
-import { useEffect, useRef, type ComponentType } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { CurrencyCalculator } from './components/CurrencyCalculator'
 import { CountrySelector } from './components/CountrySelector'
 import { WeatherCard, type WeatherCardHandle } from './components/WeatherCard'
-import { Cheatsheet } from './components/Cheatsheet'
-import { ImportBookingSection } from './components/ImportBookingSection'
-import { FlightsSection } from './components/FlightsSection'
-import { HotelsSection } from './components/HotelsSection'
-import { BookingsSection } from './components/BookingsSection'
-import { DiveCertsSection } from './components/DiveCertsSection'
-import { DocumentVault } from './components/DocumentVault'
-import { ItinerarySection } from './components/ItinerarySection'
 import { ReminderFeed } from './components/ReminderFeed'
 import { ThemeToggle } from './components/ThemeToggle'
 import { TabBar } from './components/TabBar'
@@ -18,46 +10,29 @@ import { PullToRefresh } from './components/PullToRefresh'
 import { SessionBackup } from './components/SessionBackup'
 import { TripPrep } from './components/TripPrep'
 import { ExpenseLog } from './components/ExpenseLog'
-import { TripManager } from './components/TripManager'
 import { TravelDayDashboard } from './components/TravelDayDashboard'
+import { TripSwitcher } from './components/TripSwitcher'
 import { useActiveTab } from './lib/tabs'
-import { useSectionOrder } from './lib/sectionOrder'
+import { useOpenDocument } from './lib/docViewer'
+import type { AddSheetTab } from './components/AddOrImportSheet'
 
-interface SectionProps {
-  onMoveUp?: () => void
-  onMoveDown?: () => void
-}
+const PlannerView = lazy(() => import('./components/PlannerView').then((m) => ({ default: m.PlannerView })))
+const Cheatsheet = lazy(() => import('./components/Cheatsheet').then((m) => ({ default: m.Cheatsheet })))
+const DocumentViewer = lazy(() => import('./components/DocumentViewer').then((m) => ({ default: m.DocumentViewer })))
+const AddOrImportSheet = lazy(() => import('./components/AddOrImportSheet').then((m) => ({ default: m.AddOrImportSheet })))
 
-// Planner tab's reorderable sections. Keys must match
-// lib/sectionOrder.ts's DEFAULT_SECTION_ORDER. Cheatsheet lives in its own
-// tab now, not mixed in with these.
-const SECTION_COMPONENTS: Record<string, ComponentType<SectionProps>> = {
-  'import-booking': ImportBookingSection,
-  flights: FlightsSection,
-  hotels: HotelsSection,
-  bookings: BookingsSection,
-  'dive-certs': DiveCertsSection,
-  documents: DocumentVault,
-  itinerary: ItinerarySection,
-}
-
-function ProtectedVaultSection(props: SectionProps) {
-  return <DocumentVault {...props} protectedOnly />
-}
-
-const SECTION_COMPONENTS_WITH_VAULT: Record<string, ComponentType<SectionProps>> = {
-  ...SECTION_COMPONENTS,
-  'protected-vault': ProtectedVaultSection,
+function LoadingCard() {
+  return <p className="text-sm text-[var(--color-muted)] py-6 text-center">Loading…</p>
 }
 
 function App() {
-  const [activeTab] = useActiveTab()
-  const { order, moveUp, moveDown } = useSectionOrder()
+  const [activeTab, setActiveTab] = useActiveTab()
+  const openDoc = useOpenDocument()
   const weatherRef = useRef<WeatherCardHandle>(null)
+  const [addSheetTab, setAddSheetTab] = useState<AddSheetTab | null>(null)
 
   useEffect(() => {
-    // Ask the browser not to evict this app's offline data under storage
-    // pressure. This is best-effort and only available in some browsers.
+    // Ask the browser not to evict this app's offline data under storage pressure.
     void navigator.storage?.persist?.()
   }, [])
 
@@ -65,18 +40,29 @@ function App() {
     await weatherRef.current?.refresh()
   }
 
+  function openAddSheet(tab: AddSheetTab = 'pack') {
+    setAddSheetTab(tab)
+  }
+
   return (
     <>
       <main className="min-h-screen px-3 py-3 pb-24 max-w-md mx-auto">
-        <div className="flex items-center justify-between mb-2">
-          <h1 className="font-display text-lg">Travel Toolkit</h1>
-          <ThemeToggle />
-        </div>
+        <header className="flex items-center justify-between gap-2 mb-2">
+          <h1 className="font-display text-lg shrink-0">Travel Toolkit</h1>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <TripSwitcher
+              onOpenImportPack={() => {
+                setActiveTab('planner')
+                openAddSheet('pack')
+              }}
+            />
+            <ThemeToggle />
+          </div>
+        </header>
 
         {activeTab === 'dashboard' && (
           <PullToRefresh onRefresh={refreshDashboard}>
             <ReminderFeed />
-            <TripManager />
             <TravelDayDashboard />
             <WeatherCard ref={weatherRef} />
             <CountrySelector />
@@ -92,22 +78,30 @@ function App() {
           </>
         )}
 
-        {activeTab === 'planner' && <TripManager />}
-        {activeTab === 'planner' &&
-          order.map((id, idx) => {
-            const Section = SECTION_COMPONENTS_WITH_VAULT[id]
-            if (!Section) return null
-            return (
-              <Section
-                key={id}
-                onMoveUp={idx > 0 ? () => moveUp(id) : undefined}
-                onMoveDown={idx < order.length - 1 ? () => moveDown(id) : undefined}
-              />
-            )
-          })}
+        {activeTab === 'planner' && (
+          <Suspense fallback={<LoadingCard />}>
+            <PlannerView onOpenAdd={openAddSheet} />
+          </Suspense>
+        )}
 
-        {activeTab === 'cheatsheet' && <Cheatsheet />}
+        {activeTab === 'cheatsheet' && (
+          <Suspense fallback={<LoadingCard />}>
+            <Cheatsheet />
+          </Suspense>
+        )}
       </main>
+
+      {addSheetTab && (
+        <Suspense fallback={null}>
+          <AddOrImportSheet initialTab={addSheetTab} onClose={() => setAddSheetTab(null)} />
+        </Suspense>
+      )}
+
+      {openDoc && (
+        <Suspense fallback={null}>
+          <DocumentViewer />
+        </Suspense>
+      )}
 
       <FloatingShortcut />
       <TabBar />

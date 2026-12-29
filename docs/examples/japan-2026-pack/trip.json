@@ -1,0 +1,102 @@
+{
+  "format": "travel-toolkit-pack",
+  "version": 2,
+  "trip": {
+    "name": "Japan 2026",
+    "destination": "Tokyo & Kyoto",
+    "countryIso2": "JP",
+    "currency": "JPY",
+    "startDate": "2026-08-25",
+    "endDate": "2026-09-02",
+    "notes": "Suica in Apple Wallet. Forward main suitcase from Tokyo hotel to Kyoto on Aug 27."
+  },
+  "itinerary": {
+    "file": "itinerary.html",
+    "title": "Japan 2026 Day-by-Day"
+  },
+  "flights": [
+    {
+      "flightNumber": "CX500",
+      "date": "2026-08-25",
+      "origin": "HKG",
+      "destination": "NRT",
+      "departureTime": "09:15",
+      "arrivalTime": "14:25",
+      "arrivalDate": "2026-08-25",
+      "confirmation": "CX7K2P",
+      "terminal": "T1",
+      "seat": "14A",
+      "passengers": ["Alex Tan"],
+      "notes": "23kg checked bag included",
+      "attachments": [
+        { "file": "attachments/cx-roundtrip-eticket.txt", "label": "CX Round-Trip E-Ticket", "protected": false }
+      ]
+    },
+    {
+      "flightNumber": "CX501",
+      "date": "2026-09-02",
+      "origin": "NRT",
+      "destination": "HKG",
+      "departureTime": "16:40",
+      "arrivalTime": "20:55",
+      "arrivalDate": "2026-09-02",
+      "confirmation": "CX7K2P",
+      "terminal": "T2",
+      "seat": "14K",
+      "passengers": ["Alex Tan"],
+      "attachments": [
+        { "file": "attachments/cx-roundtrip-eticket.txt", "label": "CX Round-Trip E-Ticket", "protected": false }
+      ]
+    }
+  ],
+  "hotels": [
+    {
+      "name": "Park Hyatt Tokyo",
+      "city": "Tokyo",
+      "address": "3-7-1-2 Nishi Shinjuku, Shinjuku-ku, Tokyo",
+      "phone": "+81 3 5322 1234",
+      "checkIn": "2026-08-25",
+      "checkOut": "2026-08-28",
+      "checkInTime": "15:00",
+      "checkOutTime": "12:00",
+      "confirmation": "BK-9981",
+      "guests": "2 adults",
+      "price": "JPY 186,000",
+      "notes": "Late check-in requested",
+      "attachments": [
+        { "file": "attachments/park-hyatt-tokyo.txt", "label": "Park Hyatt Confirmation", "protected": false }
+      ]
+    }
+  ],
+  "bookings": [
+    {
+      "category": "train",
+      "label": "Nozomi 123 Tokyo → Kyoto",
+      "date": "2026-08-28",
+      "time": "10:00",
+      "operator": "Nozomi",
+      "serviceNumber": "123",
+      "origin": "Tokyo",
+      "destination": "Kyoto",
+      "arrivalDate": "2026-08-28",
+      "arrivalTime": "12:15",
+      "coach": "5",
+      "seat": "8A",
+      "confirmation": "JR12345",
+      "notes": "Window seat on Mt. Fuji side"
+    }
+  ],
+  "documents": [
+    {
+      "file": "attachments/travel-insurance-note.txt",
+      "label": "Travel Insurance Summary",
+      "category": "insurance",
+      "protected": true
+    }
+  ],
+  "checklist": [
+    "Complete Visit Japan Web QR code",
+    "Activate Japan eSIM before boarding",
+    "Arrange luggage forwarding to Kyoto"
+  ]
+}

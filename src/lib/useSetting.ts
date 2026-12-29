@@ -42,8 +42,9 @@ function notify(key: string) {
  * currently reading that key re-renders immediately, same as if the
  * change had come from its own hook. */
 export function writeSettingExternally<T>(key: string, value: T) {
+  const json = JSON.stringify(value)
+  localStorage.setItem(key, json)
   store.set(key, value)
-  localStorage.setItem(key, JSON.stringify(value))
   notify(key)
 }
 
@@ -92,8 +93,14 @@ export function useSetting<T>(key: string, defaultValue: T) {
     (next: T | ((prev: T) => T)) => {
       const prev = ensureLoaded(key, defaultValue)
       const resolved = typeof next === 'function' ? (next as (prev: T) => T)(prev) : next
+      const json = JSON.stringify(resolved)
+      try {
+        localStorage.setItem(key, json)
+      } catch (err) {
+        const isQuota = err instanceof DOMException && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED')
+        throw new Error(isQuota ? 'Device storage is full. Export a backup or delete old records.' : 'Could not save this setting.')
+      }
       store.set(key, resolved)
-      localStorage.setItem(key, JSON.stringify(resolved))
       notify(key)
     },
     [key, defaultValue],

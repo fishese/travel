@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AIRPORTS, findNamedAirports } from './codes'
 import { parseBookingDocument } from './textParse'
-import { parseFlightText, parseBookingText } from '../pasteParse'
 
 const TODAY = '2026-01-15'
 
@@ -288,9 +287,51 @@ describe('confirmation fixtures', () => {
     expect(findNamedAirports('Labuan Bajo to Manado').map((hit) => hit.code)).toEqual(['LBJ', 'MDC'])
   })
 
-  it('still fills the single-record forms', () => {
-    expect(parseFlightText(fixture('singapore-airlines.txt')).flightIata).toBe('SQ638')
-    expect(parseBookingText(fixture('jr-shinkansen.txt')).category).toBe('train')
+  it('still fills the single-record forms via parseBookingDocument', () => {
+    expect(parseBookingDocument(fixture('singapore-airlines.txt'), TODAY).flights[0]?.flightIata).toBe('SQ638')
+    expect(parseBookingDocument(fixture('jr-shinkansen.txt'), TODAY).bookings[0]?.category).toBe('train')
+  })
+})
+
+describe('enhanced flight parsing', () => {
+  it('parses 1-digit flight numbers and hyphenated codes', () => {
+    const [jl] = parseBookingDocument('Flight JL1\nHND -> SFO\nDeparture: 2026-08-25 18:10\nArrival: 2026-08-25 11:30', TODAY).flights
+    expect(jl).toMatchObject({ flightIata: 'JL1', origin: 'HND', destination: 'SFO', date: '2026-08-25', departureTime: '18:10', arrivalTime: '11:30' })
+
+    const [cx] = parseBookingDocument('CX-500\nHKG -> NRT\nDeparture: 25-Aug-2026 09:15\nArrival: 25-Aug-2026 14:25', TODAY).flights
+    expect(cx).toMatchObject({ flightIata: 'CX500', origin: 'HKG', destination: 'NRT', date: '2026-08-25' })
+  })
+
+  it('parses airline full names and multi-line labeled airports outside the old allowlist', () => {
+    const [fi] = parseBookingDocument('Cathay Pacific 500\nFrom: HKG\nTo: KEF\nDeparture: 25AUG26 0845H\nArrival: 25AUG26 2pm\nTerminal: T1\nGate: 42\nSeat: 12C\nConfirmation: ABC999', TODAY).flights
+    expect(fi).toMatchObject({
+      flightIata: 'CX500',
+      origin: 'HKG',
+      destination: 'KEF',
+      date: '2026-08-25',
+      departureTime: '08:45',
+      arrivalTime: '14:00',
+      terminal: 'T1',
+      gate: '42',
+      seat: '12C',
+      confirmation: 'ABC999',
+    })
+  })
+
+  it('deduplicates repeated mentions of the same flight in one confirmation', () => {
+    const text = 'Your upcoming flight CX500 is confirmed.\nRef: ZZZ111\n\nFlight CX500\nHKG -> NRT\nDeparture: 2026-08-25 09:15\nArrival: 2026-08-25 14:25\nSeat: 14A'
+    const flights = parseBookingDocument(text, TODAY).flights
+    expect(flights).toHaveLength(1)
+    expect(flights[0]).toMatchObject({
+      flightIata: 'CX500',
+      date: '2026-08-25',
+      origin: 'HKG',
+      destination: 'NRT',
+      departureTime: '09:15',
+      arrivalTime: '14:25',
+      confirmation: 'ZZZ111',
+      seat: '14A',
+    })
   })
 })
 

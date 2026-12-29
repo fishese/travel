@@ -18,7 +18,7 @@ import { hotelDateDefaults, trainDateDefaults } from '../lib/bookingImport/dateD
 import { VaultLockedError } from '../lib/vaultCrypto'
 import type { DraftBooking, DraftFlight, DraftHotel } from '../lib/bookingImport/types'
 
-interface Props { onMoveUp?: () => void; onMoveDown?: () => void }
+interface Props { onMoveUp?: () => void; onMoveDown?: () => void; embedded?: boolean }
 interface RowSource { include: boolean; document: number }
 interface FlightRow extends DraftFlight, RowSource {}
 interface HotelRow extends DraftHotel, RowSource {}
@@ -49,7 +49,7 @@ function RowFeedback({ included, skipped, issues, warnings }: { included: boolea
   </div>
 }
 
-export function ImportBookingSection({ onMoveUp, onMoveDown }: Props) {
+export function ImportBookingSection({ onMoveUp, onMoveDown, embedded = false }: Props) {
   const [savedFlights] = useSavedFlights()
   const [savedHotels] = useSavedHotels()
   const [savedBookings] = useSavedBookings()
@@ -189,7 +189,11 @@ export function ImportBookingSection({ onMoveUp, onMoveDown }: Props) {
       for (const [index, ids] of links) {
         const doc = documents[index]
         if (doc.file && doc.storage !== 'none') {
-          const stored = await saveFile(doc.file, doc.file.name, importFileCategory(doc.preview, doc.storage), ids[0], tripId, ids)
+          const stored = await saveFile(doc.file, doc.file.name, importFileCategory(doc.preview, doc.storage), {
+            tripId,
+            linkedIds: ids,
+            protected: doc.storage === 'vault',
+          })
           uploaded.push(stored.id)
         }
       }
@@ -212,8 +216,8 @@ export function ImportBookingSection({ onMoveUp, onMoveDown }: Props) {
     }
   }
 
-  return (
-    <Collapsible id="import-booking" title="Import booking" onMoveUp={onMoveUp} onMoveDown={onMoveDown} defaultOpen>
+  const body = (
+    <>
       <fieldset disabled={busy} className="space-y-2 min-w-0" onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
         event.preventDefault()
         if (!busy) chooseFiles(Array.from(event.dataTransfer.files))
@@ -356,6 +360,13 @@ export function ImportBookingSection({ onMoveUp, onMoveDown }: Props) {
           </div>
         </fieldset>
       )}
+    </>
+  )
+
+  if (embedded) return <div className="space-y-2">{body}</div>
+  return (
+    <Collapsible id="import-booking" title="Import booking" onMoveUp={onMoveUp} onMoveDown={onMoveDown} defaultOpen>
+      {body}
     </Collapsible>
   )
 }

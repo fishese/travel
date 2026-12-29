@@ -11,6 +11,11 @@ export interface DraftFlight {
   departureTime: string
   arrivalTime: string
   arrivalDate: string
+  confirmation?: string
+  terminal?: string
+  gate?: string
+  seat?: string
+  passengers?: string[]
   notes: string
   warnings: string[]
   yearInferred: boolean
@@ -23,6 +28,11 @@ export interface DraftHotel {
   phone: string
   checkIn: string
   checkOut: string
+  checkInTime?: string
+  checkOutTime?: string
+  confirmation?: string
+  guests?: string
+  price?: string
   notes: string
   warnings: string[]
 }
@@ -32,6 +42,8 @@ export interface DraftBooking {
   label: string
   date: string
   time: string
+  confirmation?: string
+  location?: string
   notes: string
   warnings: string[]
   yearInferred: boolean

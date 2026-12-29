@@ -20,6 +20,8 @@ import { LinkedFiles } from './LinkedFiles'
 import { ExpandableCard } from './ExpandableCard'
 import { FlightEditForm } from './FlightEditForm'
 import { TripAssignment } from './TripAssignment'
+import { CopyPill } from './CopyPill'
+import { InlineAttachButton } from './InlineAttachButton'
 
 interface Props {
   flight: SavedFlight
@@ -154,6 +156,11 @@ export function FlightCard({ flight, apiKey, recordCall, quotaCount, quotaLimit,
                     departureTime: flight.departureTime,
                     arrivalTime: flight.arrivalTime,
                     arrivalDate: flight.arrivalDate,
+                    confirmation: flight.confirmation,
+                    terminal: flight.terminal,
+                    gate: flight.gate,
+                    seat: flight.seat,
+                    passengers: flight.passengers,
                     notes: flight.notes,
                   }}
                   onSave={(fields) => {
@@ -169,6 +176,26 @@ export function FlightCard({ flight, apiKey, recordCall, quotaCount, quotaLimit,
                       {flight.origin ?? '?'} {flight.departureTime ?? '—'} → {flight.destination ?? '?'}{' '}
                       {flight.arrivalTime ?? '—'}{flight.arrivalDate && ` · arrives ${flight.arrivalDate}`}
                     </p>
+                  )}
+                  {(flight.confirmation || flight.terminal || flight.gate || flight.seat) && (
+                    <div className="flex flex-wrap gap-1.5 mt-1.5">
+                      {flight.confirmation && <CopyPill value={flight.confirmation} label="PNR" />}
+                      {flight.terminal && (
+                        <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[11px]">
+                          T{flight.terminal.replace(/^T/i, '')}
+                        </span>
+                      )}
+                      {flight.gate && (
+                        <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[11px]">
+                          Gate {flight.gate}
+                        </span>
+                      )}
+                      {flight.seat && (
+                        <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[11px]">
+                          Seat {flight.seat}
+                        </span>
+                      )}
+                    </div>
                   )}
                   {flight.notes && <p className="text-xs text-[var(--color-muted)] mt-1 whitespace-pre-wrap">{flight.notes}</p>}
                   {flight.rawText && <RawTextDisclosure text={flight.rawText} />}
@@ -237,13 +264,25 @@ export function FlightCard({ flight, apiKey, recordCall, quotaCount, quotaLimit,
                     </div>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => setEditing(true)}
-                    className="text-xs text-[var(--color-pine)] underline mt-2"
-                  >
-                    Edit
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditing(true)}
+                      className="text-xs text-[var(--color-pine)] underline"
+                    >
+                      Edit
+                    </button>
+                    <InlineAttachButton recordId={flight.id} category="flight" tripId={flight.tripId} compact />
+                    {onTripChange && (
+                      <button
+                        type="button"
+                        onClick={() => requestOpen(flight.id, 'trip')}
+                        className="text-xs text-[var(--color-muted)] underline"
+                      >
+                        Trip
+                      </button>
+                    )}
+                  </div>
                 </>
               )}
             </ExpandableCard>

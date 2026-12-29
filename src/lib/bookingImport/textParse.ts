@@ -1,5 +1,5 @@
 import { localDateStr } from '../dateUtils'
-import { AIRLINES, AIRPORTS, CITY_NAMES, RISKY_AIRLINES, cityFromJapaneseAddress, findAirportCodes } from './codes'
+import { AIRLINES, AIRLINE_NAMES, CITY_NAMES, RISKY_AIRLINES, cityFromJapaneseAddress, findAirportCodes, isPlausibleAirportCode } from './codes'
 import { addDays, findAmbiguousDates, findDates, findTimes, normalizeBookingText, timeAfter, type FoundDate } from './dates'
 import { redactSensitive } from './sensitive'
 import { RAW_TEXT_CAP, type DraftBooking, type DraftFlight, type DraftHotel, type ParsedImport } from './types'
@@ -12,7 +12,7 @@ function noteLines(...parts: Array<string | undefined | false>): string {
 }
 
 function hasFlightKeyword(text: string, index: number): boolean {
-  return FLIGHT_KEYWORD.test(text.slice(Math.max(0, index - 24), index))
+  return FLIGHT_KEYWORD.test(text.slice(Math.max(0, index - 48), index))
 }
 
 function isYearNumber(num: string): boolean {
@@ -28,18 +28,33 @@ interface FlightMention {
 
 function findFlightMentions(text: string): FlightMention[] {
   const mentions: FlightMention[] = []
-  const known = new RegExp(`(?<![A-Z0-9])(${AIRLINE_ALT})\\s{0,2}(\\d{2,4})(?![A-Z0-9])`, 'g')
+  const known = new RegExp(`(?<![A-Z0-9])(${AIRLINE_ALT})[\\s-]{0,2}(\\d{1,4})(?![A-Z0-9])`, 'g')
   for (const match of text.matchAll(known)) {
     const airline = match[1].toUpperCase()
     const num = match[2]
-    const spaced = /\s/.test(match[0].slice(airline.length, match[0].length - num.length))
+    const sep = match[0].slice(airline.length, match[0].length - num.length)
+    const spaced = sep.length > 0
     const keyword = hasFlightKeyword(text, match.index)
     if (RISKY_AIRLINES.has(airline) && spaced && !keyword) continue
+    if (RISKY_AIRLINES.has(airline) && num.length === 1 && !keyword) continue
     if (isYearNumber(num) && spaced && !keyword) continue
     mentions.push({ iata: airline + num, index: match.index, end: match.index + match[0].length, loose: false })
   }
 
-  const loose = /(?<![A-Z0-9])([A-Z]{2}|[A-Z]\d|\d[A-Z])\s{0,2}(\d{2,4})(?![A-Z0-9])/g
+  // Airline full-name fallback, e.g. "Cathay Pacific 500" or "Japan Airlines 1"
+  const airlineNameAlt = AIRLINE_NAMES.map(([name]) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .sort((a, b) => b.length - a.length)
+    .join('|')
+  const namedRe = new RegExp(`\\b(${airlineNameAlt})\\s+(?:flight\\s+)?(\\d{1,4})(?![A-Z0-9])`, 'gi')
+  for (const match of text.matchAll(namedRe)) {
+    if (mentions.some((item) => match.index < item.end && match.index + match[0].length > item.index)) continue
+    const code = AIRLINE_NAMES.find(([n]) => n.toLowerCase() === match[1].toLowerCase())?.[1]
+    if (!code) continue
+    if (isYearNumber(match[2]) && !hasFlightKeyword(text, match.index)) continue
+    mentions.push({ iata: code + match[2], index: match.index, end: match.index + match[0].length, loose: false })
+  }
+
+  const loose = /(?<![A-Z0-9])([A-Z]{2}|[A-Z]\d|\d[A-Z])[\s-]{0,2}(\d{1,4})(?![A-Z0-9])/g
   for (const match of text.matchAll(loose)) {
     const airline = match[1].toUpperCase()
     if (AIRLINES.has(airline)) continue
@@ -64,7 +79,7 @@ function dateAfterKeyword(text: string, keyword: RegExp, today: string): FoundDa
   const flags = keyword.flags.includes('g') ? keyword.flags : `${keyword.flags}g`
   const match = new RegExp(keyword.source, flags).exec(text)
   if (!match) return undefined
-  const tail = text.slice(match.index + match[0].length, match.index + 80)
+  const tail = text.slice(match.index + match[0].length, match.index + 140)
   const boundary = tail.search(/check[\s-]*(?:in|out)|チェックイン|チェックアウト|depart(?:s|ure)?|arriv(?:es|al)?|出発|到着/i)
   const slice = text.slice(match.index, match.index + match[0].length) + (boundary < 0 ? tail : tail.slice(0, boundary))
   const found = findDates(slice, today)[0]
@@ -100,7 +115,7 @@ function isHotelish(text: string): boolean {
 function findConfirmation(text: string): string | undefined {
   const patterns = [
     /(?:booking\s*(?:reference|number|id)|booking\s*ref(?![a-z])|booking\s*no\.?(?![a-z])|confirmation\s*(?:number|code)|confirmation\s*no\.?(?![a-z])|itinerary\s*number|record\s*locator|予約番号|確認番号|\bpnr\b)\s*[:：#.]?\s*([A-Z0-9][A-Z0-9-]{3,19})/i,
-    /(?:^|\n)\s*confirmation\s*[:：]\s*([A-Z0-9][A-Z0-9-]{3,19})/i,
+    /(?:^|\n)\s*(?:confirmation|ref|reference)\s*[:：#]\s*([A-Z0-9][A-Z0-9-]{3,19})/i,
   ]
   for (const pattern of patterns) {
     const match = text.match(pattern)
@@ -148,8 +163,18 @@ function findPrice(text: string): string | undefined {
   return price ? `Price: ${price}` : undefined
 }
 
+function findTerminal(text: string): string | undefined {
+  const match = text.match(/(?:terminal|ターミナル)\s*[:：]?\s*([A-Z0-9]{1,3})\b/i)
+  return match?.[1].trim()
+}
+
+function findGate(text: string): string | undefined {
+  const match = text.match(/(?:gate|搭乗口)\s*[:：]?\s*([A-Z]?\d{1,3}[A-Z]?)\b/i)
+  return match?.[1].trim()
+}
+
 function routeFromCodes(text: string): { origin: string; destination: string; warnings: string[] } {
-  const codes = findAirportCodes(text).filter((hit) => AIRPORTS.has(hit.code))
+  const codes = findAirportCodes(text).filter((hit) => isPlausibleAirportCode(hit.code))
   const warnings: string[] = []
   if (codes.length === 1) {
     warnings.push('Only one airport was found, so the route was left blank.')
@@ -163,9 +188,46 @@ function routeFromCodes(text: string): { origin: string; destination: string; wa
   return { origin: origin.code, destination: destination.code, warnings }
 }
 
+function dedupeFlights(drafts: DraftFlight[]): DraftFlight[] {
+  const merged: DraftFlight[] = []
+  for (const draft of drafts) {
+    const match = merged.find((existing) => {
+      if (existing.flightIata !== draft.flightIata) return false
+      if (existing.date && draft.date) return existing.date === draft.date
+      // One mention lacked a date (e.g. subject line "Your flight CX500")
+      return true
+    })
+    if (!match) {
+      merged.push(draft)
+      continue
+    }
+    if (!match.date && draft.date) {
+      match.date = draft.date
+      match.yearInferred = draft.yearInferred
+    }
+    if (!match.origin && draft.origin) match.origin = draft.origin
+    if (!match.destination && draft.destination) match.destination = draft.destination
+    if (!match.departureTime && draft.departureTime) match.departureTime = draft.departureTime
+    if (!match.arrivalTime && draft.arrivalTime) match.arrivalTime = draft.arrivalTime
+    if (!match.arrivalDate && draft.arrivalDate) match.arrivalDate = draft.arrivalDate
+    if (!match.confirmation && draft.confirmation) match.confirmation = draft.confirmation
+    if (!match.terminal && draft.terminal) match.terminal = draft.terminal
+    if (!match.gate && draft.gate) match.gate = draft.gate
+    if (!match.seat && draft.seat) match.seat = draft.seat
+    if (!match.passengers && draft.passengers) match.passengers = draft.passengers
+    if (draft.notes && !match.notes.includes(draft.notes)) {
+      match.notes = [match.notes, draft.notes].filter(Boolean).join('\n')
+    }
+    for (const w of draft.warnings) {
+      if (!match.warnings.includes(w)) match.warnings.push(w)
+    }
+  }
+  return merged
+}
+
 function parseFlights(text: string, today: string): DraftFlight[] {
   const mentions = findFlightMentions(text)
-  return mentions.map((mention, index) => {
+  const drafts = mentions.map((mention, index) => {
     const next = mentions[index + 1]?.index ?? text.length
     const end = flightWindowEnd(text, mention.end, next)
     const body = text.slice(mention.index, end)
@@ -213,6 +275,8 @@ function parseFlights(text: string, today: string): DraftFlight[] {
     const confirmation = findConfirmation(body) ?? findConfirmation(header) ?? findConfirmation(text)
     const passenger = findPassenger(body) ?? findPassenger(header)
     const seat = findSeat(body)
+    const terminal = findTerminal(body)
+    const gate = findGate(body)
     return {
       flightIata: mention.iata,
       date,
@@ -221,6 +285,11 @@ function parseFlights(text: string, today: string): DraftFlight[] {
       departureTime: depTime,
       arrivalTime: arrTime,
       arrivalDate,
+      confirmation,
+      terminal,
+      gate,
+      seat,
+      passengers: passenger ? passenger.split(/[,;]+/).map((p) => p.trim()).filter(Boolean) : undefined,
       notes: noteLines(
         confirmation && `Confirmation: ${confirmation}`,
         passenger && `Passengers: ${passenger}`,
@@ -230,6 +299,7 @@ function parseFlights(text: string, today: string): DraftFlight[] {
       yearInferred,
     }
   })
+  return dedupeFlights(drafts)
 }
 
 interface StayHit {
@@ -322,6 +392,9 @@ function parseHotels(text: string, today: string): DraftHotel[] {
     const checkOutTime = checkOut ? timeAfter(after, /check[\s-]*out|チェックアウト/i, 70) : undefined
     const region = text.slice(index === 0 ? 0 : stays[index - 1].index, next)
     const confirmation = findConfirmation(slice) ?? findConfirmation(region)
+    const guests = findGuests(slice)
+    const priceLine = findPrice(slice)
+    const price = priceLine ? priceLine.replace(/^Price:\s*/i, '') : undefined
     hotels.push({
       name,
       city: hotelCity(slice, address, name),
@@ -329,10 +402,15 @@ function parseHotels(text: string, today: string): DraftHotel[] {
       phone: findPhone(slice) || findPhone(region),
       checkIn: stay.date?.date ?? '',
       checkOut: checkOut?.date ?? '',
+      checkInTime,
+      checkOutTime,
+      confirmation,
+      guests,
+      price,
       notes: noteLines(
         confirmation && `Confirmation: ${confirmation}`,
-        findGuests(slice) && `Guests: ${findGuests(slice)}`,
-        findPrice(slice),
+        guests && `Guests: ${guests}`,
+        priceLine,
         checkInTime && `Check-in time: ${checkInTime}`,
         checkOutTime && `Check-out time: ${checkOutTime}`,
       ),
@@ -365,11 +443,13 @@ function parseTrain(text: string, today: string): DraftBooking | null {
   if (!arrivalDate && found && arrivalTime && departureTime && arrivalTime < departureTime) {
     warnings.push('Arrival is earlier than departure. Check the arrival date.')
   }
+  const confirmation = findConfirmation(text)
   return {
     category: 'train',
     label,
     date: found?.date ?? '',
     time: departureTime,
+    confirmation,
     operator: service?.[1],
     serviceNumber: service?.[2],
     origin,
@@ -379,7 +459,7 @@ function parseTrain(text: string, today: string): DraftBooking | null {
     coach,
     seat,
     notes: noteLines(
-      findConfirmation(text) && `Confirmation: ${findConfirmation(text)}`,
+      confirmation && `Confirmation: ${confirmation}`,
       route ? `${route[1]} → ${route[3]}` : undefined,
       route ? `Arrival: ${route[4]}` : undefined,
       findSeat(text) && `Seat: ${findSeat(text)}`,

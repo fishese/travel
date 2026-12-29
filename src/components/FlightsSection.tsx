@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useSavedFlights, useAviationstackKey, useFlightApiQuota, newFlight, type SavedFlight } from '../lib/flights'
+import { useSavedFlights, useAviationstackKey, useFlightApiQuota, newFlight, cleanupFlightStatusCache, type SavedFlight } from '../lib/flights'
 import { flightReady } from '../lib/bookingImport/storage'
 import { localDateStr } from '../lib/dateUtils'
 import { isPastDate } from '../lib/archive'
@@ -96,6 +96,7 @@ export function FlightsSection({ onMoveUp, onMoveDown }: Props) {
   }
 
   function removeFlight(id: string) {
+    cleanupFlightStatusCache(id)
     setFlights((prev) => prev.filter((f) => f.id !== id))
   }
 

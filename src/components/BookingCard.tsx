@@ -7,6 +7,8 @@ import { BookingEditForm } from './BookingEditForm'
 import { RawTextDisclosure } from './RawTextDisclosure'
 import { LinkedFiles } from './LinkedFiles'
 import { TripAssignment } from './TripAssignment'
+import { CopyPill } from './CopyPill'
+import { InlineAttachButton } from './InlineAttachButton'
 
 interface Props {
   booking: Booking
@@ -57,6 +59,12 @@ export function BookingCard({ booking, onDelete, onUpdate, onTripChange }: Props
               ) : (
                 <>
                   <p className="text-sm break-words">{booking.label}</p>
+                  {booking.confirmation && (
+                    <div className="mt-1">
+                      <CopyPill value={booking.confirmation} label="Ref" />
+                    </div>
+                  )}
+                  {booking.location && <p className="text-xs text-[var(--color-muted)] mt-1">{booking.location}</p>}
                   {booking.category === 'train' && <dl className="text-xs mt-1 space-y-1">
                     {(booking.origin || booking.destination) && <div><dt className="inline">Route: </dt><dd className="inline">{booking.origin || '?'} → {booking.destination || '?'}</dd></div>}
                     {(booking.arrivalTime || booking.arrivalDate) && <div><dt className="inline">Arrival: </dt><dd className="inline">{[booking.arrivalDate, booking.arrivalTime].filter(Boolean).join(' ')}</dd></div>}
@@ -70,13 +78,25 @@ export function BookingCard({ booking, onDelete, onUpdate, onTripChange }: Props
                   )}
                   {booking.rawText && <RawTextDisclosure text={booking.rawText} />}
                   <LinkedFiles linkedId={booking.id} />
-                  <button
-                    type="button"
-                    onClick={() => setEditing(true)}
-                    className="text-xs text-[var(--color-pine)] underline mt-2"
-                  >
-                    Edit
-                  </button>
+                  <div className="flex flex-wrap items-center gap-3 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditing(true)}
+                      className="text-xs text-[var(--color-pine)] underline"
+                    >
+                      Edit
+                    </button>
+                    <InlineAttachButton recordId={booking.id} category="booking" tripId={booking.tripId} compact />
+                    {onTripChange && (
+                      <button
+                        type="button"
+                        onClick={() => requestOpen(booking.id, 'trip')}
+                        className="text-xs text-[var(--color-muted)] underline"
+                      >
+                        Trip
+                      </button>
+                    )}
+                  </div>
                 </>
               )}
             </ExpandableCard>

@@ -1,0 +1,137 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://traveltools.fishese.cc/trip-pack.schema.json",
+  "title": "Travel Toolkit Trip Data Pack",
+  "description": "Version 2 manifest for a portable trip folder or .travelpack.zip containing trip metadata, flights, hotels, bookings, checklist, HTML itinerary, and linked binary attachments.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["format", "version", "trip"],
+  "properties": {
+    "format": { "const": "travel-toolkit-pack" },
+    "version": { "const": 2 },
+    "trip": {
+      "type": "object",
+      "required": ["name"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "destination": { "type": "string" },
+        "countryIso2": { "type": "string", "pattern": "^[A-Za-z]{2}$" },
+        "currency": { "type": "string", "pattern": "^[A-Za-z]{3}$" },
+        "startDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "endDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "notes": { "type": "string" }
+      }
+    },
+    "itinerary": {
+      "type": "object",
+      "required": ["file"],
+      "properties": {
+        "file": { "type": "string" },
+        "title": { "type": "string" }
+      }
+    },
+    "flights": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["flightNumber", "date"],
+        "properties": {
+          "flightNumber": { "type": "string" },
+          "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "origin": { "type": "string", "pattern": "^[A-Za-z]{3}$" },
+          "destination": { "type": "string", "pattern": "^[A-Za-z]{3}$" },
+          "departureTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+          "arrivalTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+          "arrivalDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "confirmation": { "type": "string" },
+          "terminal": { "type": "string" },
+          "gate": { "type": "string" },
+          "seat": { "type": "string" },
+          "passengers": { "type": "array", "items": { "type": "string" } },
+          "notes": { "type": "string" },
+          "attachments": { "type": "array", "items": { "$ref": "#/definitions/attachmentRef" } }
+        }
+      }
+    },
+    "hotels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string" },
+          "city": { "type": "string" },
+          "address": { "type": "string" },
+          "phone": { "type": "string" },
+          "checkIn": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "checkOut": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "checkInTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+          "checkOutTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+          "confirmation": { "type": "string" },
+          "guests": { "type": "string" },
+          "price": { "type": "string" },
+          "notes": { "type": "string" },
+          "attachments": { "type": "array", "items": { "$ref": "#/definitions/attachmentRef" } }
+        }
+      }
+    },
+    "bookings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["category", "label", "date"],
+        "properties": {
+          "category": { "enum": ["flight", "train", "tour", "restaurant", "show", "car", "other"] },
+          "label": { "type": "string" },
+          "date": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "time": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+          "operator": { "type": "string" },
+          "serviceNumber": { "type": "string" },
+          "origin": { "type": "string" },
+          "destination": { "type": "string" },
+          "arrivalDate": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+          "arrivalTime": { "type": "string", "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$" },
+          "coach": { "type": "string" },
+          "seat": { "type": "string" },
+          "confirmation": { "type": "string" },
+          "location": { "type": "string" },
+          "notes": { "type": "string" },
+          "attachments": { "type": "array", "items": { "$ref": "#/definitions/attachmentRef" } }
+        }
+      }
+    },
+    "documents": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["file", "label"],
+        "properties": {
+          "file": { "type": "string" },
+          "label": { "type": "string" },
+          "category": { "enum": ["flight", "hotel", "booking", "identity", "insurance", "dive-cert", "itinerary", "other"] },
+          "protected": { "type": "boolean" }
+        }
+      }
+    },
+    "checklist": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+  "definitions": {
+    "attachmentRef": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "required": ["file"],
+          "properties": {
+            "file": { "type": "string" },
+            "label": { "type": "string" },
+            "protected": { "type": "boolean" }
+          }
+        }
+      ]
+    }
+  }
+}
