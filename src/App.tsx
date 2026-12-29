@@ -30,6 +30,20 @@ function App() {
   const openDoc = useOpenDocument()
   const weatherRef = useRef<WeatherCardHandle>(null)
   const [addSheetTab, setAddSheetTab] = useState<AddSheetTab | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+
+  function showToast(message: string) {
+    setToast(message)
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 4000)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     // Ask the browser not to evict this app's offline data under storage pressure.
@@ -91,9 +105,23 @@ function App() {
         )}
       </main>
 
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-3 left-1/2 -translate-x-1/2 z-50 max-w-sm w-[calc(100%-1.5rem)] rounded-xl bg-[var(--color-pine)] text-white px-3.5 py-2.5 text-xs font-medium shadow-lg text-center"
+        >
+          {toast}
+        </div>
+      )}
+
       {addSheetTab && (
         <Suspense fallback={null}>
-          <AddOrImportSheet initialTab={addSheetTab} onClose={() => setAddSheetTab(null)} />
+          <AddOrImportSheet
+            initialTab={addSheetTab}
+            onClose={() => setAddSheetTab(null)}
+            onToast={showToast}
+          />
         </Suspense>
       )}
 

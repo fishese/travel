@@ -10,7 +10,7 @@ import { hapticConfirm } from '../lib/haptics'
 const folderAttributes = { webkitdirectory: '', directory: '' } as InputHTMLAttributes<HTMLInputElement>
 
 interface Props {
-  onComplete?: (tripName: string) => void
+  onComplete?: (summary: string) => void
 }
 
 export function TripPackImport({ onComplete }: Props) {
@@ -104,17 +104,17 @@ export function TripPackImport({ onComplete }: Props) {
         unreferencedAssignments: unreferenced,
       })
       hapticConfirm()
-      setSuccess(
+      const summary =
         `Loaded “${result.tripName}”: ${result.flightsAdded} flight${result.flightsAdded === 1 ? '' : 's'}, ` +
-          `${result.hotelsAdded} hotel${result.hotelsAdded === 1 ? '' : 's'}, ` +
-          `${result.bookingsAdded} booking${result.bookingsAdded === 1 ? '' : 's'}, ` +
-          `${result.filesAdded} file${result.filesAdded === 1 ? '' : 's'}` +
-          (result.skippedDuplicates ? ` (${result.skippedDuplicates} duplicate${result.skippedDuplicates === 1 ? '' : 's'} skipped)` : '') +
-          '.',
-      )
+        `${result.hotelsAdded} hotel${result.hotelsAdded === 1 ? '' : 's'}, ` +
+        `${result.bookingsAdded} booking${result.bookingsAdded === 1 ? '' : 's'}, ` +
+        `${result.filesAdded} file${result.filesAdded === 1 ? '' : 's'}` +
+        (result.skippedDuplicates ? ` (${result.skippedDuplicates} duplicate${result.skippedDuplicates === 1 ? '' : 's'} skipped)` : '') +
+        '.'
+      setSuccess(summary)
       setLoaded(null)
       setJsonText('')
-      onComplete?.(result.tripName)
+      onComplete?.(summary)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save this Trip Data Pack.')
     } finally {

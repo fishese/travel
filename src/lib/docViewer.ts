@@ -97,7 +97,11 @@ export function openDocument(fileId: string): void {
   if (typeof window !== 'undefined') {
     const targetHash = `${HASH_PREFIX}${encodeURIComponent(fileId)}`
     if (window.location.hash !== targetHash) {
-      window.history.pushState({ docViewer: fileId }, '', targetHash)
+      if (window.location.hash.startsWith(HASH_PREFIX)) {
+        window.history.replaceState({ docViewer: fileId }, '', targetHash)
+      } else {
+        window.history.pushState({ docViewer: fileId }, '', targetHash)
+      }
     }
   }
   notify()

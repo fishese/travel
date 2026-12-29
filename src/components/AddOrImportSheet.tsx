@@ -21,6 +21,7 @@ export type AddSheetTab = 'pack' | 'paste' | 'manual'
 interface Props {
   initialTab?: AddSheetTab
   onClose: () => void
+  onToast?: (message: string) => void
 }
 
 const BOOKING_CATEGORIES = Object.keys(CATEGORY_EMOJI) as BookingCategory[]
@@ -35,7 +36,7 @@ async function attachFilesToRecord(files: File[], recordId: string, category: Va
   }
 }
 
-export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
+export function AddOrImportSheet({ initialTab = 'pack', onClose, onToast }: Props) {
   const [tab, setTab] = useState<AddSheetTab>(initialTab)
   const [manualKind, setManualKind] = useState<'flight' | 'hotel' | 'booking'>('flight')
   const { activeTripId } = useActiveTrip()
@@ -49,6 +50,7 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
   const [attachments, setAttachments] = useState<File[]>([])
   const attachRef = useRef<HTMLInputElement>(null)
   const [parseNote, setParseNote] = useState('')
+  const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
 
   // Flight fields + multi-leg support
@@ -154,9 +156,14 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
 
   async function saveManualFlight() {
     setSaving(true)
+    setSaveError('')
     try {
       const selectedMulti = multiFlights.filter((f) => f.include)
       if (selectedMulti.length > 0) {
+        if (!selectedMulti.every((f) => flightReady(f))) {
+          setSaveError('Please fill a valid date and flight number for every selected leg.')
+          return
+        }
         const created = selectedMulti.map((f) =>
           newFlight({
             tripId,
@@ -187,6 +194,7 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
           }
         }
         hapticConfirm()
+        onToast?.(`Added ${created.length} flight${created.length === 1 ? '' : 's'}.`)
         onClose()
         return
       }
@@ -211,7 +219,10 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
       setFlights((prev) => [...prev, record])
       if (attachments.length > 0) await attachFilesToRecord(attachments, record.id, 'flight', tripId)
       hapticConfirm()
+      onToast?.(`Added flight ${record.flightIata}.`)
       onClose()
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not save flight or attachment.')
     } finally {
       setSaving(false)
     }
@@ -220,6 +231,7 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
   async function saveManualHotel() {
     if (!hotelReady({ name: hName, checkIn: hCheckIn, checkOut: hCheckOut })) return
     setSaving(true)
+    setSaveError('')
     try {
       const record = newHotel({
         tripId,
@@ -237,7 +249,10 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
       setHotels((prev) => [...prev, record])
       if (attachments.length > 0) await attachFilesToRecord(attachments, record.id, 'hotel', tripId)
       hapticConfirm()
+      onToast?.(`Added hotel ${record.name}.`)
       onClose()
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not save hotel or attachment.')
     } finally {
       setSaving(false)
     }
@@ -246,6 +261,7 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
   async function saveManualBooking() {
     if (!bookingReady({ ...bJourney, label: bLabel, date: bDate, time: bTime })) return
     setSaving(true)
+    setSaveError('')
     try {
       const record = newBooking({
         ...bJourney,
@@ -262,7 +278,10 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
       setBookings((prev) => [...prev, record])
       if (attachments.length > 0) await attachFilesToRecord(attachments, record.id, 'booking', tripId)
       hapticConfirm()
+      onToast?.(`Added ${record.label}.`)
       onClose()
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not save booking or attachment.')
     } finally {
       setSaving(false)
     }
@@ -309,7 +328,14 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
           ))}
         </div>
 
-        {tab === 'pack' && <TripPackImport onComplete={() => onClose()} />}
+        {tab === 'pack' && (
+          <TripPackImport
+            onComplete={(summary) => {
+              onToast?.(summary)
+              onClose()
+            }}
+          />
+        )}
 
         {tab === 'paste' && <ImportBookingSection embedded />}
 
@@ -351,32 +377,49 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
 
                 {multiFlights.length > 0 ? (
                   <div className="space-y-1.5">
-                    {multiFlights.map((leg, i) => (
-                      <label
-                        key={i}
-                        className="flex items-start gap-2 rounded-lg border border-[var(--color-border)] p-2 text-xs"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={leg.include}
-                          onChange={(e) =>
-                            setMultiFlights((prev) =>
-                              prev.map((row, idx) => (idx === i ? { ...row, include: e.target.checked } : row)),
-                            )
+                    {multiFlights.map((leg, i) => {
+                      const ready = flightReady(leg)
+                      return (
+                        <div
+                          key={i}
+                          className={
+                            'flex items-start gap-2 rounded-lg border p-2 text-xs ' +
+                            (leg.include && !ready ? 'border-[var(--color-amber)]' : 'border-[var(--color-border)]')
                           }
-                          className="mt-0.5"
-                        />
-                        <div className="min-w-0">
-                          <p className="font-semibold tabular">
-                            {leg.flightIata} · {leg.date || 'No date'}
-                          </p>
-                          <p className="text-[var(--color-muted)]">
-                            {leg.origin || '?'} {leg.departureTime} → {leg.destination || '?'} {leg.arrivalTime}
-                            {leg.confirmation ? ` · PNR ${leg.confirmation}` : ''}
-                          </p>
+                        >
+                          <input
+                            type="checkbox"
+                            checked={leg.include}
+                            onChange={(e) =>
+                              setMultiFlights((prev) =>
+                                prev.map((row, idx) => (idx === i ? { ...row, include: e.target.checked } : row)),
+                              )
+                            }
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <p className="font-semibold tabular">
+                              {leg.flightIata} · {leg.origin || '?'} {leg.departureTime} → {leg.destination || '?'} {leg.arrivalTime}
+                              {leg.confirmation ? ` · PNR ${leg.confirmation}` : ''}
+                            </p>
+                            <input
+                              type="date"
+                              value={leg.date}
+                              aria-label={`Departure date for ${leg.flightIata}`}
+                              onChange={(e) =>
+                                setMultiFlights((prev) =>
+                                  prev.map((row, idx) => (idx === i ? { ...row, date: e.target.value } : row)),
+                                )
+                              }
+                              className="w-full rounded border border-[var(--color-border)] bg-[var(--color-paper)] px-2 py-1 text-xs"
+                            />
+                            {leg.include && !ready && (
+                              <p className="text-[11px] text-[var(--color-amber)]">Enter a valid departure date to save this leg.</p>
+                            )}
+                          </div>
                         </div>
-                      </label>
-                    ))}
+                      )
+                    })}
                   </div>
                 ) : (
                   <>
@@ -533,13 +576,19 @@ export function AddOrImportSheet({ initialTab = 'pack', onClose }: Props) {
               )}
             </div>
 
+            {saveError && (
+              <p role="alert" className="text-xs text-[var(--color-danger)]">
+                {saveError}
+              </p>
+            )}
+
             <button
               type="button"
               disabled={
                 saving ||
                 (manualKind === 'flight' &&
                   (multiFlights.length > 0
-                    ? !multiFlights.some((f) => f.include && flightReady(f))
+                    ? !multiFlights.some((f) => f.include) || !multiFlights.filter((f) => f.include).every((f) => flightReady(f))
                     : !flightReady({ flightIata, date: fDate, departureTime: fDepTime, arrivalTime: fArrTime, arrivalDate: fArrDate }))) ||
                 (manualKind === 'hotel' && !hotelReady({ name: hName, checkIn: hCheckIn, checkOut: hCheckOut })) ||
                 (manualKind === 'booking' && !bookingReady({ ...bJourney, label: bLabel, date: bDate, time: bTime }))

@@ -20,7 +20,7 @@ export function TripPrep() {
 
   if (activeTrip) {
     const items =
-      activeTrip.checklist && activeTrip.checklist.length > 0
+      activeTrip.checklist !== undefined
         ? activeTrip.checklist
         : DEFAULT_CHECKS.map(([, text]) => ({ id: text, text, done: false }))
 
@@ -51,6 +51,18 @@ export function TripPrep() {
           <span className="text-xs text-[var(--color-muted)] tabular">{completed}/{items.length}</span>
         </div>
         <div className="space-y-1.5 mt-2">
+          {items.length === 0 && (
+            <div className="flex items-center justify-between text-xs text-[var(--color-muted)]">
+              <span>No checklist items.</span>
+              <button
+                type="button"
+                onClick={() => saveList(DEFAULT_CHECKS.map(([, text]) => newChecklistItem(text)))}
+                className="text-[var(--color-pine)] underline"
+              >
+                Restore default checklist
+              </button>
+            </div>
+          )}
           {items.map((item) => (
             <div key={item.id} className="flex items-start justify-between gap-2 text-sm">
               <label className="flex items-start gap-2 flex-1 min-w-0">

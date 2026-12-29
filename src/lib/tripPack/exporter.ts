@@ -1,13 +1,13 @@
 import type { Booking } from '../bookings'
 import type { SavedFlight } from '../flights'
 import type { SavedHotel } from '../hotels'
-import { listFiles, type VaultFile } from '../fileVault'
+import { countTripFiles, listFiles, type VaultFile } from '../fileVault'
 import type { Trip } from '../trips'
 import { buildZipBytes } from './zip'
 import type { TripPackAttachmentRef, TripPackManifest } from './types'
 
-function slugify(name: string): string {
-  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'trip'
+function slugify(name: string, fallback = 'attachment'): string {
+  return name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || fallback
 }
 
 function extForMime(mimeType: string, fallback = ''): string {
@@ -22,9 +22,10 @@ function extForMime(mimeType: string, fallback = ''): string {
 }
 
 function packPathForFile(file: VaultFile, used: Set<string>): string {
-  const folder = file.category === 'itinerary' ? '' : 'attachments/'
-  const base = slugify(file.label)
-  const ext = extForMime(file.mimeType, '')
+  const isItinerary = file.category === 'itinerary'
+  const folder = isItinerary ? '' : 'attachments/'
+  const base = isItinerary ? 'itinerary' : slugify(file.label, 'attachment')
+  const ext = isItinerary ? '.html' : extForMime(file.mimeType, '')
   let candidate = `${folder}${base}${ext}`
   let counter = 2
   while (used.has(candidate)) {
@@ -45,7 +46,7 @@ function readList<T>(key: string): T[] {
   }
 }
 
-export async function exportTripAsPack(tripId: string): Promise<{ filename: string; fileCount: number }> {
+export async function exportTripAsPack(tripId: string): Promise<{ filename: string; fileCount: number; skippedLocked: number }> {
   const trips = readList<Trip>('travel_trips')
   const trip = trips.find((t) => t.id === tripId)
   if (!trip) throw new Error('Trip not found.')
@@ -53,7 +54,9 @@ export async function exportTripAsPack(tripId: string): Promise<{ filename: stri
   const flights = readList<SavedFlight>('travel_flights').filter((f) => f.tripId === tripId)
   const hotels = readList<SavedHotel>('travel_hotels').filter((h) => h.tripId === tripId)
   const bookings = readList<Booking>('travel_bookings').filter((b) => b.tripId === tripId)
+  const totalMetaCount = await countTripFiles(tripId)
   const files = await listFiles(undefined, tripId)
+  const skippedLocked = Math.max(0, totalMetaCount - files.length)
 
   const usedPaths = new Set<string>(['trip.json'])
   const filePathById = new Map<string, string>()
@@ -66,12 +69,10 @@ export async function exportTripAsPack(tripId: string): Promise<{ filename: stri
   }
 
   const recordIds = new Set([...flights.map((f) => f.id), ...hotels.map((h) => h.id), ...bookings.map((b) => b.id)])
-  const linkedFileIds = new Set<string>()
 
   function refsFor(recordId: string): TripPackAttachmentRef[] | undefined {
     const matched = files.filter((f) => f.linkedId === recordId || f.linkedIds?.includes(recordId))
     if (matched.length === 0) return undefined
-    for (const f of matched) linkedFileIds.add(f.id)
     return matched.map((f) => ({
       file: filePathById.get(f.id)!,
       label: f.label,
@@ -83,8 +84,9 @@ export async function exportTripAsPack(tripId: string): Promise<{ filename: stri
   const documents = files
     .filter((f) => {
       if (itineraryFile && f.id === itineraryFile.id) return false
-      if (linkedFileIds.has(f.id)) return false
-      const hasLiveLink = (f.linkedId && recordIds.has(f.linkedId)) || f.linkedIds?.some((id) => recordIds.has(id))
+      const hasLiveLink = Boolean(
+        (f.linkedId && recordIds.has(f.linkedId)) || f.linkedIds?.some((id) => recordIds.has(id)),
+      )
       return !hasLiveLink
     })
     .map((f) => ({
@@ -166,7 +168,7 @@ export async function exportTripAsPack(tripId: string): Promise<{ filename: stri
   const zipBytes = buildZipBytes(zipEntries)
   const blobCopy = new Uint8Array(zipBytes.byteLength)
   blobCopy.set(zipBytes)
-  const filename = `${slugify(trip.name)}.travelpack.zip`
+  const filename = `${slugify(trip.name, 'trip')}.travelpack.zip`
   const blob = new Blob([blobCopy], { type: 'application/zip' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
@@ -177,5 +179,5 @@ export async function exportTripAsPack(tripId: string): Promise<{ filename: stri
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 
-  return { filename, fileCount: files.length }
+  return { filename, fileCount: files.length, skippedLocked }
 }

@@ -105,20 +105,24 @@ function PdfCanvasView({
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const canvasRefs = useRef<(HTMLCanvasElement | null)[]>([])
+  const [pdfDoc, setPdfDoc] = useState<PdfDocProxy | null>(null)
   const [numPages, setNumPages] = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const restoredScrollRef = useRef(false)
+  const initialScrollTopRef = useRef(initialScrollTop)
 
+  // Effect 1: Load PDF document (destroys task cleanly on unmount/file/resume change)
   useEffect(() => {
     let cancelled = false
     let task: { promise: Promise<PdfDocProxy>; destroy: () => Promise<void> } | null = null
-    const renderTasks: Array<{ cancel?: () => void }> = []
+    setPdfDoc(null)
+    setNumPages(0)
+    setLoading(true)
+    setError(null)
 
-    async function render() {
-      setLoading(true)
-      setError(null)
+    async function load() {
       try {
         const [pdfjsMod, workerMod] = await Promise.all([
           import('pdfjs-dist/legacy/build/pdf.mjs'),
@@ -132,18 +136,39 @@ function PdfCanvasView({
         task = pdfjs.getDocument({ data: bytes, useSystemFonts: true })
         const doc = await task.promise
         if (cancelled) return
-
         setNumPages(doc.numPages)
-        // Wait a frame for canvas refs to mount
-        await new Promise((resolve) => requestAnimationFrame(resolve))
-        if (cancelled) return
+        setPdfDoc(doc)
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Could not load this PDF.')
+          setLoading(false)
+        }
+      }
+    }
 
+    void load()
+    return () => {
+      cancelled = true
+      void task?.destroy()
+    }
+  }, [file, resumeTick])
+
+  // Effect 2: Render pages strictly after React commits all <canvas> elements
+  useEffect(() => {
+    if (!pdfDoc || numPages === 0) return
+    let cancelled = false
+    const renderTasks: Array<{ cancel?: () => void }> = []
+
+    async function renderPages() {
+      setLoading(true)
+      setError(null)
+      try {
         const dpr = Math.min(window.devicePixelRatio || 1, 2.5)
         const containerWidth = Math.max(260, (containerRef.current?.clientWidth ?? window.innerWidth) - 16)
 
-        for (let pageNum = 1; pageNum <= doc.numPages; pageNum++) {
+        for (let pageNum = 1; pageNum <= pdfDoc!.numPages; pageNum++) {
           if (cancelled) return
-          const page = await doc.getPage(pageNum)
+          const page = await pdfDoc!.getPage(pageNum)
           const canvas = canvasRefs.current[pageNum - 1]
           if (!canvas) continue
           const unscaled = page.getViewport({ scale: 1 })
@@ -161,8 +186,8 @@ function PdfCanvasView({
           await rt.promise
         }
 
-        if (!cancelled && !restoredScrollRef.current && initialScrollTop && containerRef.current) {
-          containerRef.current.scrollTop = initialScrollTop
+        if (!cancelled && !restoredScrollRef.current && initialScrollTopRef.current && containerRef.current) {
+          containerRef.current.scrollTop = initialScrollTopRef.current
           restoredScrollRef.current = true
         }
       } catch (err) {
@@ -174,13 +199,12 @@ function PdfCanvasView({
       }
     }
 
-    void render()
+    void renderPages()
     return () => {
       cancelled = true
       for (const rt of renderTasks) rt.cancel?.()
-      void task?.destroy()
     }
-  }, [file, zoom, resumeTick, initialScrollTop])
+  }, [pdfDoc, numPages, zoom, resumeTick])
 
   function handleScroll() {
     const el = containerRef.current

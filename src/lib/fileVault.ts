@@ -126,6 +126,9 @@ function getDB() {
           db.deleteObjectStore('files' as never)
         }
       },
+    }).catch((err) => {
+      dbPromise = null
+      throw err
     })
   }
   return dbPromise
@@ -185,6 +188,10 @@ export async function refreshVaultIndex(): Promise<VaultFileMeta[]> {
       const all = await db.getAll('meta')
       emitIndex(all)
       return all
+    } catch {
+      indexSnapshot = { files: indexSnapshot.files, loading: false }
+      for (const listener of vaultListeners) listener()
+      return indexSnapshot.files
     } finally {
       indexInflight = null
     }
@@ -351,7 +358,11 @@ export async function saveFile(
   await tx.objectStore('blobs').put(blobRecord)
   await tx.done
 
-  emitIndex([...(indexLoaded ? indexSnapshot.files : []), meta])
+  if (indexLoaded) {
+    emitIndex([...indexSnapshot.files, meta])
+  } else {
+    await refreshVaultIndex()
+  }
   return meta
 }
 
@@ -475,6 +486,26 @@ export async function unlinkRecordFromFiles(recordId: string): Promise<void> {
   if (!changed.length) return
   const tx = db.transaction('meta', 'readwrite')
   for (const meta of changed) await tx.store.put(meta)
+  await tx.done
+  await refreshVaultIndex()
+}
+
+export async function countTripFiles(tripId: string): Promise<number> {
+  const db = await getDB()
+  const metas = await db.getAll('meta')
+  return metas.filter((m) => m.tripId === tripId).length
+}
+
+export async function assignUnassignedFiles(tripId: string): Promise<void> {
+  if (!tripId) return
+  const db = await getDB()
+  const metas = await db.getAll('meta')
+  const affected = metas.filter((m) => !m.tripId && m.category !== 'dive-cert')
+  if (!affected.length) return
+  const tx = db.transaction('meta', 'readwrite')
+  for (const meta of affected) {
+    await tx.store.put({ ...meta, tripId })
+  }
   await tx.done
   await refreshVaultIndex()
 }

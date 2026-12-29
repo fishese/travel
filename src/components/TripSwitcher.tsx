@@ -9,7 +9,7 @@ import {
   type Trip,
 } from '../lib/trips'
 import { listCountries } from '../lib/countries'
-import { unassignTripFiles } from '../lib/fileVault'
+import { assignUnassignedFiles, unassignTripFiles } from '../lib/fileVault'
 import { writeSettingExternally } from '../lib/useSetting'
 import { exportTripAsPack } from '../lib/tripPack/exporter'
 import { hapticConfirm } from '../lib/haptics'
@@ -123,8 +123,9 @@ export function TripSwitcher({ onOpenImportPack }: Props) {
     setExporting(true)
     setStatus('')
     try {
-      const { filename, fileCount } = await exportTripAsPack(activeTrip.id)
-      setStatus(`Exported ${filename} (${fileCount} file${fileCount === 1 ? '' : 's'}).`)
+      const { filename, fileCount, skippedLocked } = await exportTripAsPack(activeTrip.id)
+      const lockedNote = skippedLocked > 0 ? ` (${skippedLocked} locked vault file${skippedLocked === 1 ? '' : 's'} skipped — unlock vault to include.)` : ''
+      setStatus(`Exported ${filename} (${fileCount} file${fileCount === 1 ? '' : 's'}).${lockedNote}`)
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Export failed.')
     } finally {
@@ -296,10 +297,13 @@ export function TripSwitcher({ onOpenImportPack }: Props) {
                       <button
                         type="button"
                         onClick={() => {
-                          for (const key of ['travel_flights', 'travel_hotels', 'travel_bookings', 'travel_expenses']) {
-                            assignUnassigned(key, activeTrip.id)
-                          }
-                          setStatus('Assigned all unassigned records to this trip.')
+                          void (async () => {
+                            for (const key of ['travel_flights', 'travel_hotels', 'travel_bookings', 'travel_expenses']) {
+                              assignUnassigned(key, activeTrip.id)
+                            }
+                            await assignUnassignedFiles(activeTrip.id)
+                            setStatus('Assigned all unassigned records and files to this trip.')
+                          })()
                         }}
                         className="rounded-lg border border-[var(--color-border)] px-2.5 py-1.5"
                       >

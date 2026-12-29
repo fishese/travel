@@ -20,7 +20,7 @@ import { SwipeToDelete } from './SwipeToDelete'
 import { requestOpen } from '../lib/swipeCoordinator'
 import { useActiveTrip, tripMatches, tripIdForNewRecord } from '../lib/trips'
 import { VaultLockPanel } from './VaultLockPanel'
-import { useVaultLock } from '../lib/vaultCrypto'
+import { useVaultLock, VaultLockedError } from '../lib/vaultCrypto'
 import { TripAssignment } from './TripAssignment'
 import { hapticConfirm } from '../lib/haptics'
 
@@ -219,6 +219,7 @@ export function DocumentVault({ protectedOnly = false }: Props) {
     if (staged.length === 0) return
     setSaving(true)
     setError('')
+    const savedKeys = new Set<string>()
     try {
       const tripId = tripIdForNewRecord(activeTripId)
       for (const item of staged) {
@@ -233,12 +234,23 @@ export function DocumentVault({ protectedOnly = false }: Props) {
           protected: item.protected,
           linkedIds: item.linkedId ? [item.linkedId] : undefined,
         })
+        savedKeys.add(item.key)
       }
       setStaged([])
       hapticConfirm()
       void refresh()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save files.')
+      if (savedKeys.size > 0) {
+        setStaged((prev) => prev.filter((item) => !savedKeys.has(item.key)))
+        void refresh()
+      }
+      setError(
+        err instanceof VaultLockedError
+          ? 'Unlock the protected vault first to save protected files. Unsaved files remain staged.'
+          : err instanceof Error
+            ? err.message
+            : 'Could not save files.',
+      )
     } finally {
       setSaving(false)
     }
